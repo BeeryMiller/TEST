@@ -1,0 +1,45 @@
+L10TEST  Test programs for the L10 math XOP fixes
+                                                       12.14.2026
+=================================================================
+
+Build from the MDOS folder (or run L10TEST\BUILD):
+  BIN\ASM L10TEST\TnS,L10TEST\TnO,,RCO
+  BIN\LINK L10TEST\TnL
+Run:  L10TEST\Tn
+
+Each program prints one line per check:
+  <what was checked> got xxxx want yyyy      (<-- BAD if different)
+and RESULT: PASS (fixed behaviour) or RESULT: FAIL (bug present).
+For a float the word shown is the first word that differs (or the
+first word when all match). Lines marked (was ok) or (ok) pass on
+the old MDOS too; they make sure the fix did not break anything.
+Run each test on the old MDOS (expect FAIL) and the new one (PASS).
+Every test COPYs L10TEST\TCOMMON.
+
+T1  LOG of 1E105, 5E99 and 1E-110 (wrong before: the hundreds
+    digit of the exponent was never set), (2E110)^0.5 (PWR goes
+    through LOG), and LOG(1E100), LOG(10) which were right.
+T2  PWR with an integer exponent beyond +-32767: negative base and
+    odd exponent must give a negative result. Then 0 ^ -1 right
+    after an underflow (1E-100 * 1E-100): must be +9.99E127 with
+    error 1 (was 0, no error, from stale EXP/SIGN).
+T3  CSN: R2 comes back as the number of characters used (was
+    garbage); "1E2" with length 3 inside "1E25" must give 100
+    (read one past the length: 1E25); "7E" inside "7E3" gives 7;
+    "1E-99999" gives 0 with no error (was overflow).
+T4  CSINT: "65537" must be >7FFF with error 3 (wrapped to 1);
+    "-99999" must be >8000 (was >7FFF); overflow error is now 3
+    (was 1, CFI already used 3). Needs the length in R3.
+T5  CNS fixed format with R4 = R5 = 0: now error >FFFF, length 0
+    and nothing written (before: about 20 junk bytes copied into
+    the caller's buffer). Free format 1.5 still gives " 1.5".
+
+Changed sources (originals in CLI_BACKUP\L10_<file>.20261214):
+  L10\TRINSIC1  LOG$$9, PWR$$1, PWRG05
+  L10\CSNN      CSN (length, exponent count), CSINT (carry, sign,
+                error code)
+  L10\CNS       CNSAST (field size 0 or less)
+
+Size: the math page (BLOCK >2000,>4000) is estimated to end at
+>385C after the fixes (was >3830), about 1.9K free. All jumps are
+in range (closest: 8 words to spare, unchanged code).

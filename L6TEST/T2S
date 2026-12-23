@@ -1,0 +1,186 @@
+*********************************************************************
+* T2S  L6 test 2: blink bits moved by ScrollWinUp/Down (ops 6, 7)
+*      in 80 column text.                            12.14.2026
+*
+* Bugs: SCRBV/SCRBLN in VX06S used NCOLS = right-left to count the
+*       blink bytes, so a window that crosses a byte boundary lost
+*       its last byte; a window inside one byte used the left mask
+*       only; a 2 or 3 byte window skipped its last or middle byte;
+*       a scroll down moved the bits 1 byte too far (and op 7 did
+*       not move anything at all).
+*
+* Steps: mode 1. For each window (rows 2-3, columns c1-c2):
+*        down: blink row 2 = all on, row 3 = all off, scroll down 1.
+*              Row 3 must have exactly the window's bits on, row 2
+*              exactly the bits outside the window.
+*        up:   row 2 off, row 3 on, scroll up 1; row 2 = window bits,
+*              row 3 = bits outside the window.
+*        Each check counts the wrong bytes in rows 2 and 3 (want 0).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T2S,L6TEST\T2O,,RCO
+*        BIN\LINK L6TEST\T2L
+*********************************************************************
+WS     EQU  >F000
+*
+T2     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R1,1              80 column text (blink table = CTBL)
+       BL   @SETMOD
+       LI   R12,CASES
+T2A    MOV  *R12+,@C1
+       JLT  T2Z
+       MOV  *R12+,@C2
+       CLR  @DIR
+       MOV  *R12+,@LABD
+       BL   @ONE
+       SETO @DIR
+       MOV  *R12+,@LABD
+       BL   @ONE
+       JMP  T2A
+T2Z    B    @REPORT
+*
+* one case: @C1, @C2, @DIR (0 = down, >FFFF = up), label @LABD
+*
+ONE    MOV  R11,@ORET
+       MOV  R12,@OSAV
+       LI   R1,RB             row 2 and 3 start values
+       LI   R2,10
+       LI   R3,>FF00
+       MOV  @DIR,R0
+       JEQ  ONE1
+       CLR  R3                up: row 2 off, row 3 on
+ONE1   MOVB R3,*R1+
+       DEC  R2
+       JNE  ONE1
+       INV  R3
+       LI   R2,10
+ONE2   MOVB R3,*R1+
+       DEC  R2
+       JNE  ONE2
+       LI   R1,CTBL
+       LI   R2,20             row 2 of the blink table
+       LI   R3,RB
+       LI   R4,20
+       BL   @VWR
+*
+       LI   R0,7              down
+       MOV  @DIR,R1
+       JEQ  ONE3
+       LI   R0,6              up
+ONE3   LI   R1,1
+       LI   R2,2
+       MOV  @C1,R3
+       LI   R4,3
+       MOV  @C2,R5
+       LI   R6,>20
+       CLR  R7
+       XOP  @VIDEO,0
+*
+       LI   R1,CTBL
+       LI   R2,20
+       LI   R3,RB
+       LI   R4,20
+       BL   @VRD
+*
+* MSK = bits of columns C1-C2
+*
+       LI   R1,MSK
+ONE4   CLR  *R1+
+       CI   R1,MSK+10
+       JL   ONE4
+       MOV  @C1,R3
+ONE5   MOV  R3,R4
+       SRL  R4,3
+       MOV  R3,R5
+       ANDI R5,7
+       MOVB @BITS(R5),R6
+       SOCB R6,@MSK(R4)
+       INC  R3
+       C    R3,@C2
+       JLE  ONE5
+*
+* count wrong bytes: down wants row 2 = ~MSK, row 3 = MSK
+*                    up   wants row 2 = MSK,  row 3 = ~MSK
+*
+       CLR  R9
+       CLR  R3
+ONE6   MOVB @MSK(R3),R4       R4 = want for row 3
+       MOVB R4,R5
+       INV  R5                R5 = want for row 2
+       MOV  @DIR,R6
+       JEQ  ONE7
+       MOVB R4,R6
+       MOVB R5,R4
+       MOVB R6,R5
+ONE7   CB   @RB(R3),R5
+       JEQ  ONE8
+       INC  R9
+ONE8   CB   @RB+10(R3),R4
+       JEQ  ONE9
+       INC  R9
+ONE9   INC  R3
+       CI   R3,10
+       JL   ONE6
+       CLR  R10
+       MOV  @LABD,R8
+       BL   @CHKR
+       MOV  @OSAV,R12
+       MOV  @ORET,R11
+       RT
+*
+* c1, c2, label for down, label for up
+*
+CASES  DATA 7,8,LD1,LU1
+       DATA 8,15,LD2,LU2
+       DATA 3,5,LD3,LU3
+       DATA 16,16,LD4,LU4
+       DATA 9,30,LD5,LU5
+       DATA 0,79,LD6,LU6
+       DATA >FFFF
+*
+C1     DATA 0
+C2     DATA 0
+DIR    DATA 0
+LABD   DATA 0
+ORET   DATA 0
+OSAV   DATA 0
+RB     BSS  20
+MSK    BSS  10
+BITS   BYTE >80,>40,>20,>10,>08,>04,>02,>01
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 2: blink bits in text scrolls (ops 6, 7)'
+       BYTE >0D,>0A
+       TEXT 'Each line: wrong blink bytes, want 0000'
+       BYTE >0D,>0A,0
+LD1    TEXT 'Down, columns 7-8 (2 bytes)    '
+       BYTE 0
+LU1    TEXT 'Up,   columns 7-8 (2 bytes)    '
+       BYTE 0
+LD2    TEXT 'Down, columns 8-15 (1 byte)    '
+       BYTE 0
+LU2    TEXT 'Up,   columns 8-15 (1 byte)    '
+       BYTE 0
+LD3    TEXT 'Down, columns 3-5 (in 1 byte)  '
+       BYTE 0
+LU3    TEXT 'Up,   columns 3-5 (in 1 byte)  '
+       BYTE 0
+LD4    TEXT 'Down, column 16 only           '
+       BYTE 0
+LU4    TEXT 'Up,   column 16 only           '
+       BYTE 0
+LD5    TEXT 'Down, columns 9-30 (3 bytes)   '
+       BYTE 0
+LU5    TEXT 'Up,   columns 9-30 (3 bytes)   '
+       BYTE 0
+LD6    TEXT 'Down, columns 0-79 (full)      '
+       BYTE 0
+LU6    TEXT 'Up,   columns 0-79 (full)      '
+       BYTE 0
+       EVEN
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

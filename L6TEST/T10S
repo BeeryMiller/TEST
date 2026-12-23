@@ -1,0 +1,61 @@
+*********************************************************************
+* T10S L6 test 10: video XOP opcode range check.      12.14.2026
+*
+* Bug: XOP9 in VX0003S tested the opcode with JLE against MAXOP,
+*      which is the number of opcodes (>3B), so opcode >3B passed
+*      and jumped through the word after the table (CURWS, the
+*      caller's workspace address) as if it were code.
+*
+* Steps: opcode >3B and >FFFF must come back with R0 = >FFFF and
+*        nothing else done; opcode >3A (ChangeEdgeColor, the last
+*        one) in text mode does nothing and leaves R0 = >003A.
+*        On an old MDOS opcode >3B runs the caller's registers as
+*        code: it may lock up. Run this test last.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T10S,L6TEST\T10O,,RCO
+*        BIN\LINK L6TEST\T10L
+*********************************************************************
+WS     EQU  >F000
+*
+T10    LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R0,>3A
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       LI   R10,>003A
+       BL   @CHK
+       DATA L1
+       LI   R0,>FFFF
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       LI   R10,>FFFF
+       BL   @CHK
+       DATA L2
+       BL   @PRINT
+       DATA WARN
+       LI   R0,>3B
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       LI   R10,>FFFF
+       BL   @CHK
+       DATA L3
+       B    @REPORT
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 10: video opcode range'
+       BYTE >0D,>0A,0
+WARN   TEXT 'Calling opcode >3B (an old MDOS may lock up here)'
+       BYTE >0D,>0A,0
+L1     TEXT 'Opcode >3A in text mode: R0      '
+       BYTE 0
+L2     TEXT 'Opcode >FFFF refused: R0         '
+       BYTE 0
+L3     TEXT 'Opcode >3B refused: R0           '
+       BYTE 0
+       EVEN
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

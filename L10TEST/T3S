@@ -1,0 +1,95 @@
+*********************************************************************
+* T3S  L10 test 3: CSN, convert string to float (math op >11).
+*                                                    12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Bug 1: CSNG2 in CSNN worked out the length used from the caller's
+*      string address and the remapped (>A000) address, so the
+*      caller's R2 came back as garbage. It is now the number of
+*      characters used.
+* Bug 2: with an exponent, CSINT was called with R3 still counting
+*      the 'E', so it read one character past the given length:
+*      "1E2" (length 3) followed by a '5' became 1E25.
+* Bug 3 (from CSINT): an exponent like -99999 gave an overflow
+*      (9.99E127, error 1) instead of 0.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L10TEST\T3S,L10TEST\T3O,,RCO
+*        BIN\LINK L10TEST\T3L
+*********************************************************************
+WS     EQU  >F000
+*
+T3     LWPI WS
+       BL   @START
+       DATA TITLE
+       BL   @FTAB
+       DATA TAB1
+       MOV  @LASTR2,R9
+       LI   R10,5
+       BL   @CHK
+       DATA L2
+       BL   @FTAB
+       DATA TAB2
+       MOV  @LASTR2,R9
+       LI   R10,3
+       BL   @CHK
+       DATA L4
+       BL   @FTAB
+       DATA TAB3
+       MOV  @LASTR2,R9
+       LI   R10,1
+       BL   @CHK
+       DATA L6
+       BL   @FTAB
+       DATA TAB4
+       MOV  @LASTER,R9
+       CLR  R10
+       BL   @CHK
+       DATA L8
+       B    @REPORT
+*
+* op, R2 (string), R3 (length), want, words, label
+*
+TAB1   DATA >11,S1,5,W1,4,L1
+       DATA >FFFF
+TAB2   DATA >11,S2,3,W2,4,L3
+       DATA >FFFF
+TAB3   DATA >11,S3,2,W3,4,L5
+       DATA >FFFF
+TAB4   DATA >11,S4,9,W4,1,L7
+       DATA >FFFF
+*
+S1     TEXT '123.5'
+S2     TEXT '1E25'
+S3     TEXT '7E3'
+S4     TEXT '1E-99999'
+       EVEN
+W1     DATA >4101,>1732,0,0   123.5
+W2     DATA >4101,0,0,0       100
+W3     DATA >4007,0,0,0       7
+W4     DATA 0                 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L10 test 3: CSN string to float'
+       BYTE >0D,>0A,0
+L1     TEXT '"123.5" = 123.5 (was ok)     '
+       BYTE 0
+L2     TEXT '"123.5" R2 = 5 chars used    '
+       BYTE 0
+L3     TEXT '"1E2" (in "1E25") = 100      '
+       BYTE 0
+L4     TEXT '"1E2" R2 = 3 chars used      '
+       BYTE 0
+L5     TEXT '"7E" (in "7E3") = 7          '
+       BYTE 0
+L6     TEXT '"7E" R2 = 1 char used        '
+       BYTE 0
+L7     TEXT '"1E-99999" = 0               '
+       BYTE 0
+L8     TEXT '"1E-99999" error 0           '
+       BYTE 0
+       EVEN
+*
+       COPY "L10TEST\TCOMMON"
+*
+       END

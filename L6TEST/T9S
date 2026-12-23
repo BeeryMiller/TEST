@@ -1,0 +1,102 @@
+*********************************************************************
+* T9S  L6 test 9: TAB in WriteTTY (video op >27).     12.14.2026
+*
+* Bug: X92709 in WRITETTY put tab stops at absolute columns 8, 16,
+*      ... instead of every 8 columns from the left edge of the text
+*      window, and a tab near the right edge carried the leftover
+*      columns onto the next line.
+*
+* Steps: mode 1, text window rows 2-20, columns 3-20. Each tab must
+*        move to the next stop at window column 0, 8, 16 (screen
+*        columns 3, 11, 19); past the right edge it goes to the
+*        start of the next line. GetCurPos gives window-relative
+*        positions.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T9S,L6TEST\T9O,,RCO
+*        BIN\LINK L6TEST\T9L
+*********************************************************************
+WS     EQU  >F000
+*
+T9     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R1,1
+       BL   @SETMOD
+       LI   R0,>25            SetTextWindow 2,3 to 20,20
+       LI   R1,2
+       LI   R2,3
+       LI   R3,20
+       LI   R4,20
+       XOP  @VIDEO,0
+*
+       LI   R12,TTAB
+T9A    MOV  *R12+,R1          start row (window relative)
+       JLT  T9Z
+       MOV  *R12+,R2          start column
+       LI   R0,2              SetCurPos
+       XOP  @VIDEO,0
+       LI   R0,>27            WriteTTY one TAB
+       LI   R1,TABCH
+       LI   R2,1
+       XOP  @VIDEO,0
+       LI   R0,3              GetCurPos
+       XOP  @VIDEO,0
+       MOV  R1,@GOT1
+       MOV  R0,R9
+       MOV  *R12+,R10
+       MOV  *R12+,R8
+       BL   @CHKR
+       MOV  @GOT1,R9
+       MOV  *R12+,R10
+       MOV  *R12+,R8
+       BL   @CHKR
+       JMP  T9A
+T9Z    LI   R0,>25            whole screen as the window again
+       CLR  R1
+       CLR  R2
+       LI   R3,23
+       LI   R4,79
+       XOP  @VIDEO,0
+       B    @REPORT
+*
+* start row, start column, want row, label, want column, label
+TTAB   DATA 0,0,0,RW1,8,C1
+       DATA 1,5,1,RW2,8,C2
+       DATA 3,15,3,RW3,16,C3
+       DATA 4,16,5,RW4,0,C4
+       DATA 5,17,6,RW5,0,C5
+       DATA >FFFF
+*
+GOT1   DATA 0
+TABCH  BYTE >09
+       EVEN
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 9: TAB in WriteTTY, window columns 3-20'
+       BYTE >0D,>0A,0
+RW1     TEXT 'Tab from window col 0: row       '
+       BYTE 0
+C1     TEXT 'Tab from window col 0: column    '
+       BYTE 0
+RW2     TEXT 'Tab from window col 5: row       '
+       BYTE 0
+C2     TEXT 'Tab from window col 5: column    '
+       BYTE 0
+RW3     TEXT 'Tab from window col 15: row      '
+       BYTE 0
+C3     TEXT 'Tab from window col 15: column   '
+       BYTE 0
+RW4     TEXT 'Tab from window col 16: next row '
+       BYTE 0
+C4     TEXT 'Tab from window col 16: column 0 '
+       BYTE 0
+RW5     TEXT 'Tab from window col 17: next row '
+       BYTE 0
+C5     TEXT 'Tab from window col 17: column 0 '
+       BYTE 0
+       EVEN
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

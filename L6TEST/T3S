@@ -1,0 +1,234 @@
+*********************************************************************
+* T3S  L6 test 3: ScrollWinLeft / ScrollWinRight (video ops 8, 9).
+*                                                    12.14.2026
+*
+* Bugs: text modes (VX08S X90811, VX090AS X90911): the character
+*       copy loop tested its end after the first move, so scrolling
+*       a window by its full width (or more) copied 1 character from
+*       outside the window into it.
+*       Graphics 2/3 (X908Z4, X909Z4): when the scroll was the full
+*       width or more, the blank width was worked out from the ROWS
+*       (@8) instead of the right column (@10), so far too much (or
+*       far too little) VDP memory was blanked.
+*
+* Steps: text: mode 1, every row = characters >30+column. Scroll part
+*        windows left/right and read the screen image back.
+*        graphics 2: mode 4, row 3 filled with 'X'. Scroll columns
+*        5-9 left by 10 and columns 12-16 right by 9 (more than the
+*        width): those cells must be blank (pattern 0) and the cells
+*        on both sides must still hold the 'X' pattern.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T3S,L6TEST\T3O,,RCO
+*        BIN\LINK L6TEST\T3L
+*********************************************************************
+WS     EQU  >F000
+*
+T3     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R1,1              80 column text
+       BL   @SETMOD
+       LI   R1,LINE
+       LI   R0,>3000
+T3A    MOVB R0,*R1+
+       AI   R0,>0100
+       CI   R1,LINE+80
+       JL   T3A
+       CLR  R12
+T3B    MOV  R12,R1
+       CLR  R2
+       LI   R3,LINE
+       LI   R4,80
+       BL   @PUTSTR
+       INC  R12
+       CI   R12,24
+       JL   T3B
+*
+       LI   R0,8              left 10 = full width, rows 2-4
+       LI   R1,10
+       LI   R2,2
+       BL   @SCR
+       LI   R0,8              left 3, row 6
+       LI   R1,3
+       LI   R2,6
+       BL   @SCR
+       LI   R0,9              right 10 = full width, rows 8-10
+       LI   R1,10
+       LI   R2,8
+       BL   @SCR
+       LI   R0,9              right 3, row 12
+       LI   R1,3
+       LI   R2,12
+       BL   @SCR
+       BL   @CHTAB
+       DATA TAB1
+*
+* graphics 2
+*
+       LI   R1,4
+       BL   @SETMOD
+       LI   R1,LINE
+T3C    LI   R0,>5800          'X'
+       MOVB R0,*R1+
+       CI   R1,LINE+32
+       JL   T3C
+       LI   R1,3
+       CLR  R2
+       LI   R3,LINE
+       LI   R4,32
+       BL   @PUTSTR
+       LI   R1,PTBL           'X' pattern from cell (3,0)
+       LI   R2,3*256
+       LI   R3,XPAT
+       LI   R4,8
+       BL   @VRD
+*
+       LI   R0,8              left 10, columns 5-9
+       LI   R1,10
+       LI   R2,3
+       LI   R3,5
+       LI   R4,3
+       LI   R5,9
+       LI   R6,>20
+       LI   R7,>0F00
+       XOP  @VIDEO,0
+       LI   R0,9              right 9, columns 12-16
+       LI   R1,9
+       LI   R2,3
+       LI   R3,12
+       LI   R4,3
+       LI   R5,16
+       LI   R6,>20
+       LI   R7,>0F00
+       XOP  @VIDEO,0
+*
+       LI   R12,GTAB
+T3D    MOV  *R12+,R1          column
+       JLT  T3Z
+       MOV  R1,R2
+       SLA  R2,3
+       AI   R2,3*256
+       LI   R1,PTBL
+       LI   R3,CPAT
+       LI   R4,8
+       BL   @VRD
+       CLR  R9                count bytes that differ from the want
+       CLR  R1
+       MOV  *R12+,R5          0 = want blank, 1 = want 'X'
+T3E    CLR  R2
+       MOV  R5,R5
+       JEQ  T3F
+       MOVB @XPAT(R1),R2
+T3F    CB   @CPAT(R1),R2
+       JEQ  T3G
+       INC  R9
+T3G    INC  R1
+       CI   R1,8
+       JL   T3E
+       CLR  R10
+       MOV  *R12+,R8
+       BL   @CHKR
+       JMP  T3D
+T3Z    B    @REPORT
+*
+* text scroll: R0 = op, R1 = columns, R2 = top row; window columns
+* 10-19, rows R2 to R2+2, blank '.'
+*
+SCR    LI   R3,10
+       MOV  R2,R4
+       AI   R4,2
+       LI   R5,19
+       LI   R6,>2E
+       CLR  R7
+       XOP  @VIDEO,0
+       RT
+*
+TAB1   DATA 2,10,>2E,L1
+       DATA 4,19,>2E,L2
+       DATA 3,20,>44,L3
+       DATA 3,9,>39,L4
+       DATA 6,10,>3D,L5
+       DATA 6,16,>43,L6
+       DATA 6,17,>2E,L7
+       DATA 6,20,>44,L8
+       DATA 8,19,>2E,L9
+       DATA 10,10,>2E,L10
+       DATA 9,9,>39,L11
+       DATA 9,20,>44,L12
+       DATA 12,13,>3A,L13
+       DATA 12,19,>40,L14
+       DATA 12,12,>2E,L15
+       DATA 12,9,>39,L16
+       DATA >FFFF
+*
+* graphics 2 cells of row 3: column, 0 = blank / 1 = 'X', label
+GTAB   DATA 4,1,G1
+       DATA 5,0,G2
+       DATA 9,0,G3
+       DATA 10,1,G4
+       DATA 11,1,G5
+       DATA 12,0,G6
+       DATA 16,0,G7
+       DATA 17,1,G8
+       DATA >FFFF
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 3: ScrollWinLeft/Right (ops 8, 9)'
+       BYTE >0D,>0A,0
+L1     TEXT 'Text left 10 of 10: row 2 col 10 (.)  '
+       BYTE 0
+L2     TEXT 'Text left 10 of 10: row 4 col 19 (.)  '
+       BYTE 0
+L3     TEXT 'Text left 10 of 10: col 20 kept       '
+       BYTE 0
+L4     TEXT 'Text left 10 of 10: col 9 kept        '
+       BYTE 0
+L5     TEXT 'Text left 3: col 10 = old col 13      '
+       BYTE 0
+L6     TEXT 'Text left 3: col 16 = old col 19      '
+       BYTE 0
+L7     TEXT 'Text left 3: col 17 blanked (.)       '
+       BYTE 0
+L8     TEXT 'Text left 3: col 20 kept              '
+       BYTE 0
+L9     TEXT 'Text right 10 of 10: row 8 col 19 (.) '
+       BYTE 0
+L10    TEXT 'Text right 10 of 10: row 10 col 10 (.)'
+       BYTE 0
+L11    TEXT 'Text right 10 of 10: col 9 kept       '
+       BYTE 0
+L12    TEXT 'Text right 10 of 10: col 20 kept      '
+       BYTE 0
+L13    TEXT 'Text right 3: col 13 = old col 10     '
+       BYTE 0
+L14    TEXT 'Text right 3: col 19 = old col 16     '
+       BYTE 0
+L15    TEXT 'Text right 3: col 12 blanked (.)      '
+       BYTE 0
+L16    TEXT 'Text right 3: col 9 kept              '
+       BYTE 0
+G1     TEXT 'Gr.2 left 10 of 5: col 4 kept (bytes) '
+       BYTE 0
+G2     TEXT 'Gr.2 left 10 of 5: col 5 blank        '
+       BYTE 0
+G3     TEXT 'Gr.2 left 10 of 5: col 9 blank        '
+       BYTE 0
+G4     TEXT 'Gr.2 left 10 of 5: col 10 kept        '
+       BYTE 0
+G5     TEXT 'Gr.2 right 9 of 5: col 11 kept        '
+       BYTE 0
+G6     TEXT 'Gr.2 right 9 of 5: col 12 blank       '
+       BYTE 0
+G7     TEXT 'Gr.2 right 9 of 5: col 16 blank       '
+       BYTE 0
+G8     TEXT 'Gr.2 right 9 of 5: col 17 kept        '
+       BYTE 0
+       EVEN
+LINE   BSS  80
+XPAT   BSS  8
+CPAT   BSS  8
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

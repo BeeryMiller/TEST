@@ -1,0 +1,61 @@
+L7TEST  Test programs for the L7 memory XOP fixes     12.13.2026
+                                     T7-T11 added      12.14.2026
+=================================================================
+
+Build from the MDOS folder (or run L7TEST\BUILD):
+  BIN\ASM L7TEST\TnS,L7TEST\TnO,,RCO
+  BIN\LINK L7TEST\TnL
+Run:  L7TEST\Tn
+
+Each program prints what it measured, the value a fixed MDOS gives,
+and RESULT: PASS (fixed behaviour) or RESULT: FAIL (bug present).
+Run each test on the old MDOS (expect FAIL) and the new one (PASS).
+
+T1  Op 7 past the end of the page list: padding nodes not linked.
+T2  Op 4 with array size 0: stale R9/R10 written to the mapper.
+    Run on a test system first; a buggy MDOS can crash.
+T3  Virtual pages past 255 accepted by op 1 and op 7.
+T4  Shared group REFCNT: declare + attach, one op 6 leaves the
+    type defined forever.
+T5  Op 2 with no free nodes: the page was lost. Needs enough
+    pages in the system to empty the 480-node table; otherwise it
+    reports NOT REACHABLE.
+T6  Op 2 on a page mapped in window 1: page stays mapped.
+
+Tests 7-11 also COPY L7TEST\TKERNEL. L7 has no call that reports
+free nodes or a group's REFCNT, so TKERNEL maps the L7 page (>05)
+into window 1 for a moment, with interrupts off, and reads L7's
+variables. It only reads. If the variables are not where they
+should be, the test prints NOT RUN.
+
+T7  Op 6 on a shared page mapped in window 1: page stays mapped.
+T8  A node lost at every program exit (HEAD OSOP0) and every
+    failed load (L9 LOADF2S DUMP00). Uses LOADF with an empty
+    name 8 times, then FORK 8 times with children that exit.
+T9  Free Task (op 9) with the node table empty: the exiting
+    task's private pages were lost. Uses FORK; the parent uses
+    up every free node, then lets the child exit.
+T10 FORK and two shared groups side by side: the second group's
+    REFCNT was not raised, so the child's exit deleted it.
+T11 FORK out of nodes: the error path put page >FF (and shared
+    pages) in the free pool and lost the child's header page.
+    On a buggy MDOS, REBOOT right after T11.
+
+T9 and T11 empty the node table like T5 does. A child task made
+by FORK first copies a long list of holes, so it holds most of
+the free nodes; 1 page shared groups (types >DF down to >60) are
+added only if still needed, and never below 8 free pages. If the
+table can't be emptied that way they report NOT REACHABLE. The
+child gives up and exits by itself after about 100 seconds.
+Progress lines show how far T9 and T11 got.
+
+On a buggy MDOS, T1, T3 and T4 leave a shared type (>E0->E7)
+defined until reboot. The tests try the next type if one is in
+use, so up to eight runs work before a reboot is needed.
+
+Not testable from a task: the op 6 REFCNT clear (12.14.2026,
+only matters if a caller gets REFCNT wrong, which the FORK fix
+now prevents), the FREPAG fix (only privileged op >0A
+uses FREPAG), the op 7 error 8 code (needs the table to run out
+in the middle of op 7), and the MOVB change (no visible effect).
+See the analysis document for the reasoning behind every fix.

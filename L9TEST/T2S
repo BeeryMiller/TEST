@@ -1,0 +1,203 @@
+*********************************************************************
+* T2S  L9 test 2: Set Time / Set Date strings (XOP 9 ops 2, 5)
+*      and Read Time / Read Date (ops 1, 4).          12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Fix 2: the parser (PARSET) read past the end of the string, so a
+*        short last field only worked if the byte after the string
+*        was a space or separator. Each string here is followed by
+*        a byte that is not ("X", "Y", "Z" or a digit).
+*        "12:30" was rejected; "7-4-6" followed by "9" set the year
+*        to 69. The byte after the string must be left unchanged.
+* Also checks Read Time/Date output (now through MAPBUF): length
+*        byte 8, text, null at the end.
+* The clock is saved first and set back at the end (a few seconds
+* are lost). Set Date with no year gives year 00 (as before).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L9TEST\T2S,L9TEST\T2O,,RCO
+*        BIN\LINK L9TEST\T2L
+*********************************************************************
+WS     EQU  >F000
+*
+T2     LWPI WS
+       BL   @START
+       DATA TITLE
+       BL   @SAVCLK
+*
+       BL   @X9
+       DATA 2,S1              "12:30"
+       BL   @CHKEQ
+       DATA L1
+       BL   @CHKB
+       DATA S1+5,>0058,L2     "X" still there
+       BL   @X9
+       DATA 1,TBUF+2
+       BL   @CHKB
+       DATA TBUF+1,8,L3
+       BL   @CHKW
+       DATA TBUF+2,'12',L4
+       BL   @CHKW
+       DATA TBUF+4,':3',L4
+       BL   @CHKW
+       DATA TBUF+6,'0:',L4
+       BL   @CHKB
+       DATA TBUF+10,0,L5
+*
+       BL   @X9
+       DATA 2,S2              "9:5"
+       BL   @CHKEQ
+       DATA L6
+       BL   @X9
+       DATA 1,TBUF+2
+       BL   @CHKW
+       DATA TBUF+2,'09',L7
+       BL   @CHKW
+       DATA TBUF+4,':0',L7
+       BL   @CHKW
+       DATA TBUF+6,'5:',L7
+*
+       BL   @X9
+       DATA 2,S3              "1:2:3"
+       BL   @CHKEQ
+       DATA L8
+       BL   @X9
+       DATA 1,TBUF+2
+       BL   @CHKW
+       DATA TBUF+2,'01',L9
+       BL   @CHKW
+       DATA TBUF+4,':0',L9
+       BL   @CHKW
+       DATA TBUF+6,'2:',L9
+*
+       BL   @X9
+       DATA 2,S4              "25:00"
+       BL   @CHKNE
+       DATA L10
+*
+       BL   @X9
+       DATA 5,S5              "12/14"
+       BL   @CHKEQ
+       DATA L11
+       BL   @X9
+       DATA 4,TBUF+2
+       BL   @CHKB
+       DATA TBUF+1,8,L12
+       BL   @CHKW
+       DATA TBUF+2,'12',L13
+       BL   @CHKW
+       DATA TBUF+4,'-1',L13
+       BL   @CHKW
+       DATA TBUF+6,'4-',L13
+       BL   @CHKW
+       DATA TBUF+8,'00',L13
+       BL   @CHKB
+       DATA TBUF+10,0,L12A
+*
+       BL   @X9
+       DATA 5,S6              "7-4-6", then "9"
+       BL   @CHKEQ
+       DATA L14
+       BL   @X9
+       DATA 4,TBUF+2
+       BL   @CHKW
+       DATA TBUF+2,'07',L15
+       BL   @CHKW
+       DATA TBUF+4,'-0',L15
+       BL   @CHKW
+       DATA TBUF+6,'4-',L15
+       BL   @CHKW
+       DATA TBUF+8,'06',L15
+       BL   @X9
+       DATA 7,0               day of week: 7-4-2006 was a Tuesday
+       MOV  R1,R9
+       LI   R10,3
+       BL   @CHK
+       DATA L16
+*
+       BL   @X9
+       DATA 5,S7              "02/29/26"
+       BL   @CHKNE
+       DATA L17
+       BL   @X9
+       DATA 5,S8              "02/29/28"
+       BL   @CHKEQ
+       DATA L18
+*
+       BL   @RSTCLK
+       B    @REPORT
+*
+* strings: length byte, then text (at an even address), then the
+* byte that follows the string
+*
+       EVEN
+       BYTE 0,5
+S1     TEXT '12:30X'
+       EVEN
+       BYTE 0,3
+S2     TEXT '9:5Y'
+       EVEN
+       BYTE 0,5
+S3     TEXT '1:2:3Z'
+       EVEN
+       BYTE 0,5
+S4     TEXT '25:00X'
+       EVEN
+       BYTE 0,5
+S5     TEXT '12/14X'
+       EVEN
+       BYTE 0,5
+S6     TEXT '7-4-69'
+       EVEN
+       BYTE 0,8
+S7     TEXT '02/29/26'
+       EVEN
+       BYTE 0,8
+S8     TEXT '02/29/28'
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L9 test 2: Set/Read Time and Date strings'
+       BYTE >0D,>0A,0
+L1     TEXT 'set "12:30" accepted (EQ)   '
+       BYTE 0
+L2     TEXT 'byte after string unchanged '
+       BYTE 0
+L3     TEXT 'read time length byte 8     '
+       BYTE 0
+L4     TEXT 'read time 12:30:            '
+       BYTE 0
+L5     TEXT 'read time null at end (ok)  '
+       BYTE 0
+L6     TEXT 'set "9:5" accepted (EQ)     '
+       BYTE 0
+L7     TEXT 'read time 09:05:            '
+       BYTE 0
+L8     TEXT 'set "1:2:3" accepted (EQ)   '
+       BYTE 0
+L9     TEXT 'read time 01:02:            '
+       BYTE 0
+L10    TEXT 'set "25:00" rejected (ok)   '
+       BYTE 0
+L11    TEXT 'set "12/14" accepted (EQ)   '
+       BYTE 0
+L12    TEXT 'read date length byte 8     '
+       BYTE 0
+L12A   TEXT 'read date null at end (ok)  '
+       BYTE 0
+L13    TEXT 'read date 12-14-00          '
+       BYTE 0
+L14    TEXT 'set "7-4-6" accepted (EQ)   '
+       BYTE 0
+L15    TEXT 'read date 07-04-06 (not 69) '
+       BYTE 0
+L16    TEXT 'day of week 3 (Tuesday)     '
+       BYTE 0
+L17    TEXT 'set "02/29/26" rejected (ok)'
+       BYTE 0
+L18    TEXT 'set "02/29/28" accepted (ok)'
+       BYTE 0
+       EVEN
+*
+       COPY "L9TEST\TCOMMON"
+*
+       END

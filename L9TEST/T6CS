@@ -1,0 +1,23 @@
+*********************************************************************
+* T6CS  Child program for L9 test 6                  12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Writes >5555 at >E000 (its page 7), prints one line and ends.
+* With the old LOADF this page was the parent's page 7.
+*********************************************************************
+T6C    LWPI >F000
+       LI   R1,>5555
+       MOV  R1,@>E000
+       LI   R0,>27            video op >27, WriteTTY
+       LI   R1,MSG
+       CLR  R2
+       XOP  @VIDEO,0
+       BLWP @0                back to MDOS
+*
+VIDEO  DATA 6
+MSG    BYTE >0D,>0A
+       TEXT 'T6C: child ran, wrote >5555 at >E000'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       END

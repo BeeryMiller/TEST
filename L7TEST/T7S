@@ -1,0 +1,209 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T7S  L7 test 7: op 6 on a shared page mapped in window 1.
+*                                                       12.14.2026
+* Bug: op 6 removes the group's pages from the task's windows by
+*      setting their TSKMAP entries to >FF, but the XOP return path
+*      loads window 1 from SYSREG+1, not from TSKMAP (the same fault
+*      as test 6, in op 6). If this task was the group's only user,
+*      the page went back to the free pool and stayed mapped at
+*      >2000, so the task could still read and write it.
+*
+* Steps: allocate page A, map it in window 1 (>2000), write a
+*        marker, declare A as a 1 page shared group, release the
+*        group with op 6, then look at >2000 again.
+*   Buggy: the marker is still visible and window 1 still holds A.
+*   Fixed: window 1 holds >FF and the marker is gone.
+*
+* This program must stay below >2000 (it is well under 8K).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T7S,L7TEST\T7O,,RCO
+*        BIN\LINK L7TEST\T7L
+*********************************************************************
+WS     EQU  >F000
+*
+T7     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @FREECT
+       MOV  R9,@FREE0
+       BL   @GETLST
+       MOV  R9,@APAGE
+       MOV  R9,@LCUR
+       MOVB @>F111,@OLDW1+1   window 1 page before the test
+*
+       LI   R0,1              page A
+       LI   R1,1
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T7A
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+*
+T7A    LI   R0,3              map A in window 1
+       MOV  @APAGE,R1
+       LI   R2,1
+       XOP  @MEMX,0
+       MOV  R0,@ER03
+       JNE  T7CL
+       MOVB @>F111,@MAPW1+1   window 1 page with A mapped
+       LI   R1,MARK
+       LI   R2,>2000
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+*
+       BL   @DECLR            A becomes a 1 page group
+       MOV  R9,@ER05
+       JNE  T7CL
+       MOV  @GTYP,@TYPE
+*
+       LI   R0,6              release it: REFCNT 1 to 0, page freed
+       MOV  @TYPE,R1
+       XOP  @MEMX,0
+       MOV  R0,@ER06
+       CLR  @NGRP             already released
+       MOVB @>F111,@NEWW1+1   window 1 page after op 6
+*
+       CLR  @STALE            is the marker still readable?
+       LI   R1,MARK
+       LI   R2,>2000
+       C    *R1+,*R2+
+       JNE  T7B
+       C    *R1+,*R2+
+       JNE  T7B
+       C    *R1+,*R2+
+       JNE  T7B
+       C    *R1+,*R2+
+       JNE  T7B
+       SETO @STALE
+*
+T7B    LI   R0,8              the group should be gone
+       MOV  @TYPE,R1
+       XOP  @MEMX,0
+       MOV  R0,@ER08
+*
+T7CL   BL   @FREGRP           clean up after an early stop
+       LI   R0,2
+       LI   R1,1
+       MOV  @APAGE,R2
+       XOP  @MEMX,0
+       BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @OLDW1,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @ER03,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @MAPW1,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @ER05,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @TYPE,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @ER06,R9
+       BL   @PRVAL
+       DATA M6
+       MOV  @NEWW1,R9
+       BL   @PRVAL
+       DATA M7
+       MOV  @STALE,R9
+       BL   @PRVAL
+       DATA M8
+       MOV  @ER08,R9
+       BL   @PRVAL
+       DATA M9
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M10
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M11
+*
+       MOV  @ER03,R0
+       JNE  T7NR
+       MOV  @ER05,R0
+       JNE  T7NR
+       MOV  @ER06,R0
+       JNE  T7BAD
+       MOV  @STALE,R0
+       JNE  T7BAD
+       C    @NEWW1,@HFF
+       JNE  T7BAD
+       C    @ER08,@H0006
+       JNE  T7BAD
+       C    @FREE0,@FREE1
+       JNE  T7BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T7BAD  BL   @PRINT
+       DATA FAILM
+       B    @DONE
+T7NR   BL   @PRINT
+       DATA NOTRUN
+       B    @DONE
+*
+APAGE  DATA 0
+TYPE   DATA 0
+OLDW1  DATA 0
+MAPW1  DATA 0
+NEWW1  DATA 0
+ER03   DATA >FFFF
+ER05   DATA >FFFF
+ER06   DATA >FFFF
+ER08   DATA >FFFF
+STALE  DATA 0
+FREE0  DATA 0
+FREE1  DATA 0
+HFF    DATA >00FF
+H0006  DATA >0006
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 7: op 6 on a shared page in window 1'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+M1     TEXT 'Window 1 page at start ................ '
+       BYTE 0
+M2     TEXT 'Op 3 map A in window 1 (expect 0000) .. '
+       BYTE 0
+M3     TEXT 'Window 1 page with A mapped ........... '
+       BYTE 0
+M4     TEXT 'Op 5 declare A (expect 0000) .......... '
+       BYTE 0
+M5     TEXT 'Shared type used ...................... '
+       BYTE 0
+M6     TEXT 'Op 6 release (expect 0000) ............ '
+       BYTE 0
+M7     TEXT 'Window 1 page after op 6 (expect 00FF)  '
+       BYTE 0
+M8     TEXT 'Marker still at >2000 (expect 0000) ... '
+       BYTE 0
+M9     TEXT 'Op 8 after op 6 (expect 0006) ......... '
+       BYTE 0
+M10    TEXT 'Free pages at start ................... '
+       BYTE 0
+M11    TEXT 'Free pages at end (expect same) ....... '
+       BYTE 0
+NOTRUN BYTE >0D,>0A
+       TEXT 'RESULT: NOT RUN, op 3 or op 5 failed (see above).'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+       COPY "L7TEST\TKERNEL"
+*
+       END

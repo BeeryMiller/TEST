@@ -1,0 +1,289 @@
+*********************************************************************
+* T11S L6 test 11: keyboard XOP (library 5), interactive.
+*                                                    12.14.2026
+*
+* Bugs: CTRL+SCROLL LOCK (BREAK) also toggled the scroll lock flag.
+*       Scan codes past >58 (Windows and Menu keys) indexed past the
+*       SCAN tables and returned a random code.
+*       With the key buffer full, KINT dropped key releases too, so
+*       a key let go while the buffer was full stayed down (SHIFT
+*       stuck on).
+*       Mode 4 tested the masked code against ENTER, so CTRL+M (>8D)
+*       came back as >8D instead of >0D.
+*       Joystick: R2 came back X in the high byte, Y in the low byte;
+*       GenREF Key says R2h = Y, R2l = X.
+*
+*       KINT set the queue not-empty flag before a prefix code's
+*       bounded wait, so a time-out could make an empty queue
+*       look full (found 12.14.2026).
+*       Info lines: the full buffer step maps the L6 page and shows
+*       the queue pointers, OVFLOW and both SHIFT flags after the
+*       drain and after the a (they never count as failures).
+*
+* Steps: follow the prompts. Each prompt says what to press.
+*        A step you cannot do (no Windows key, no joystick) still
+*        passes or is marked as skipped.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T11S,L6TEST\T11O,,RCO
+*        BIN\LINK L6TEST\T11L
+*********************************************************************
+WS     EQU  >F000
+*
+T11    LWPI WS
+       BL   @START
+       DATA TITLE
+*
+* Windows / Menu key
+*
+       BL   @ASK
+       DATA P1
+       LI   R5,5
+       BL   @GETKEY
+       LI   R10,>0D
+       BL   @CHK
+       DATA L1
+*
+* CTRL + SCROLL LOCK must not change the scroll lock flag
+*
+       BL   @ASK
+       DATA P2
+       LI   R5,5
+       BL   @GETKEY
+       MOV  @KST,R0
+       ANDI R0,>0400
+       MOV  R0,@SCR1
+       BL   @ASK
+       DATA P3
+       LI   R12,20
+T11A   LI   R5,5
+       BL   @GETKEY
+       CI   R9,>0D
+       JEQ  T11B
+       DEC  R12
+       JNE  T11A
+T11B   MOV  @KST,R9
+       ANDI R9,>0400
+       MOV  @SCR1,R10
+       BL   @CHK
+       DATA L2
+*
+* mode 4: CTRL+M and ENTER
+*
+       BL   @ASK
+       DATA P4
+       LI   R5,4
+       BL   @GETKEY
+       LI   R10,>0D
+       BL   @CHK
+       DATA L3
+       BL   @ASK
+       DATA P5
+       LI   R5,4
+       BL   @GETKEY
+       LI   R10,>0D
+       BL   @CHK
+       DATA L4
+*
+* full buffer: a key let go while it is full
+*
+       BL   @ASK
+       DATA P6
+       LI   R12,120           about 10 seconds, no keyboard calls
+       BL   @WAIT
+       BL   @PRINT
+       DATA P7
+       LI   R12,40
+       BL   @WAIT
+       BL   @DRAIN
+       BL   @KDIAG            keyboard state after the drain
+       BL   @PRINT
+       DATA P8
+       LI   R5,5
+       BL   @GETKEY
+       MOV  R9,@AKEY
+       BL   @KDIAG            and after the a
+       MOV  @AKEY,R9
+       LI   R10,>61
+       BL   @CHK
+       DATA L5
+*
+* joystick 1
+*
+       BL   @ASK
+       DATA P9
+       CLR  R12               time-out
+T11C   LI   R0,1              mode 1, joystick 1
+       XOP  @KEYX,0
+       MOV  R2,R9
+       JNE  T11D
+       DEC  R12
+       JNE  T11C
+       CLR  R9                no joystick: skipped
+       CLR  R10
+       BL   @CHK
+       DATA L6
+       JMP  T11Z
+T11D   MOV  R9,@JOY
+       CLR  R9
+       MOV  @JOY,R0
+       ANDI R0,>00FF          X must be 0 (straight up or down)
+       JNE  T11E
+       MOV  @JOY,R0
+       ANDI R0,>FF00          Y in the high byte
+       JEQ  T11E
+       INC  R9
+T11E   LI   R10,1
+       BL   @CHK
+       DATA L7
+       MOV  @JOY,R9
+       MOV  R9,R10
+       BL   @CHK
+       DATA L8
+T11Z   B    @REPORT
+*
+* ASK: empty the key buffer, then print the prompt
+ASK    MOV  *R11+,@ASKP
+       MOV  R11,@ASKR
+       BL   @DRAIN
+       MOV  @ASKP,R1
+       BL   @PRINT2
+       MOV  @ASKR,R11
+       RT
+*
+* GETKEY: wait for a key in mode R5. R9 = code, @KST = status
+GETKEY MOV  R5,R0
+       XOP  @KEYX,0
+       STST R6
+       JNE  GETKEY
+       MOV  R6,@KST
+       MOV  R1,R9
+       SRL  R9,8
+       RT
+*
+* DRAIN: read keys until none comes 200 times in a row
+DRAIN  LI   R6,200
+DRN1   LI   R0,5
+       XOP  @KEYX,0
+       JNE  DRN2
+       LI   R6,200
+DRN2   DEC  R6
+       JNE  DRN1
+       RT
+*
+* WAIT: R12 x 65536 turns of an empty loop
+WAIT   CLR  R6
+WT1    DEC  R6
+       JNE  WT1
+       DEC  R12
+       JNE  WAIT
+       RT
+*
+*
+* KDIAG: map the L6 page (P_VID1 = >08) into >2000 with interrupts
+* off, copy the keyboard state, put the page back, then log it as
+* information lines (got = want, so they never fail). Addresses
+* are from the L6 link map: KEYVAL >2032, KEYINT >2034 (R2 >2038,
+* R3 >203A, R4 >203C), KEYSDN >20FA, KEYFLG >217A, OVFLOW >25BC.
+* SHIFT words: high byte = KEYSDN (real state from the interrupt),
+* low byte = KEYFLG (state the XOP uses); >FF = down.
+KDIAG  MOV  R11,@KDRT
+       LIMI 0
+       MOVB @>F111,@KSAVW
+       MOVB @KPVID,@>F111
+       LI   R1,KDV
+       MOV  @>2032,*R1+       KEYVAL, >FFFF = page mapped right
+       MOV  @>2038,*R1+       R2, put pointer
+       MOV  @>203A,*R1+       R3, get pointer
+       MOV  @>203C,*R1+       R4, >FFFF = queue not empty
+       MOV  @>25BC,*R1+       OVFLOW
+       MOVB @>2124,*R1+       KEYSDN+>2A  left SHIFT
+       MOVB @>21A4,*R1+       KEYFLG+>2A
+       MOVB @>2130,*R1+       KEYSDN+>36  right SHIFT
+       MOVB @>21B0,*R1+       KEYFLG+>36
+       MOVB @KSAVW,@>F111
+       LIMI 2
+       LI   R3,KDV
+       LI   R4,KDL
+KD1    MOV  *R3+,R9           (CHKR uses R1, R2)
+       MOV  R9,R10
+       MOV  *R4+,R8           label
+       BL   @CHKR
+       CI   R3,KDV+14
+       JL   KD1
+       MOV  @KDRT,R11
+       RT
+KDRT   DATA 0
+KDV    BSS  14
+KDL    DATA D1,D2,D3,D4,D5,D6,D7
+KPVID  BYTE >08
+KSAVW  BYTE 0
+AKEY   DATA 0
+ASKP   DATA 0
+ASKR   DATA 0
+KST    DATA 0
+SCR1   DATA 0
+JOY    DATA 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 11: keyboard (interactive)'
+       BYTE >0D,>0A,0
+P1     TEXT 'Press the Windows key (or Menu key), then ENTER.'
+       BYTE >0D,>0A
+       TEXT '(No such key? Just press ENTER.)'
+       BYTE >0D,>0A,0
+P2     TEXT 'Press ENTER.'
+       BYTE >0D,>0A,0
+P3     TEXT 'Hold CTRL, press SCROLL LOCK, let go, then ENTER.'
+       BYTE >0D,>0A,0
+P4     TEXT 'Press CTRL+M.'
+       BYTE >0D,>0A,0
+P5     TEXT 'Press ENTER.'
+       BYTE >0D,>0A,0
+P6     TEXT 'Hold SHIFT, then hold X too. Keep both down'
+       BYTE >0D,>0A
+       TEXT 'until this screen says LET GO.'
+       BYTE >0D,>0A,0
+P7     TEXT 'LET GO: release X, then SHIFT.'
+       BYTE >0D,>0A,0
+P8     TEXT 'Now type a small a (no SHIFT).'
+       BYTE >0D,>0A,0
+P9     TEXT 'Push joystick 1 straight UP and hold it.'
+       BYTE >0D,>0A
+       TEXT '(No joystick? Wait a few seconds.)'
+       BYTE >0D,>0A,0
+L1     TEXT 'First key after Windows key = ENTER'
+       BYTE 0
+L2     TEXT 'Scroll lock flag after CTRL+SCRLK  '
+       BYTE 0
+L3     TEXT 'Mode 4 CTRL+M = >0D               '
+       BYTE 0
+L4     TEXT 'Mode 4 ENTER = >0D                '
+       BYTE 0
+L5     TEXT 'After full buffer: a, not A       '
+       BYTE 0
+D1     TEXT 'Info: KEYVAL (FFFF = map ok)      '
+       BYTE 0
+D2     TEXT 'Info: queue put pointer (R2)      '
+       BYTE 0
+D3     TEXT 'Info: queue get pointer (R3)      '
+       BYTE 0
+D4     TEXT 'Info: queue not empty flag (R4)   '
+       BYTE 0
+D5     TEXT 'Info: OVFLOW flag                 '
+       BYTE 0
+D6     TEXT 'Info: L SHIFT KEYSDN/KEYFLG       '
+       BYTE 0
+D7     TEXT 'Info: R SHIFT KEYSDN/KEYFLG       '
+       BYTE 0
+L6     TEXT 'Joystick: none seen, skipped      '
+       BYTE 0
+L7     TEXT 'Joystick up: R2h = Y, R2l = 0     '
+       BYTE 0
+L8     TEXT 'Joystick R2 (information)         '
+       BYTE 0
+       EVEN
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

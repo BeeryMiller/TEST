@@ -1,0 +1,44 @@
+*********************************************************************
+* T5S  L9 test 5: Load Task (XOP 9 op 9) name length   12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* LOADF copied the whole program name (up to 255 chars) into the
+* new task's header page at XOPCAL+15 (>808F). About 113 chars
+* reach TSKTBL at >8100, and about 130 reach MEMLST at >8112,
+* which the memory calls during the load use. Names over 96 chars
+* are now refused with error 2 (bad name) before anything is
+* copied. The test passes a 120-char name: the old code copied it
+* and then failed in the DSR (error 4).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L9TEST\T5S,L9TEST\T5O,,RCO
+*        BIN\LINK L9TEST\T5L
+*********************************************************************
+WS     EQU  >F000
+*
+T5     LWPI WS
+       BL   @START
+       DATA TITLE
+       BL   @X9
+       DATA 9,NAME5           R1 = the name's length byte
+       MOV  R0,R9
+       LI   R10,2
+       BL   @CHK
+       DATA L1
+       B    @REPORT
+*
+NAME5  BYTE 120
+       TEXT 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+       TEXT 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+       TEXT 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L9 test 5: Load Task with a 120-char name'
+       BYTE >0D,>0A,0
+L1     TEXT 'op 9 120-char name: error 2'
+       BYTE 0
+       EVEN
+*
+       COPY "L9TEST\TCOMMON"
+*
+       END

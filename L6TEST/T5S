@@ -1,0 +1,219 @@
+*********************************************************************
+* T5S  L6 test 5: display pages (video op 4) in graphics 4.
+*                                                    12.14.2026
+*
+* Bugs: X904 (VX0405S) saved the cursor into the NEW page's slot
+*       instead of the old page's, so every page switch copied the
+*       old page's cursor to the new page; and any page number was
+*       taken (slots exist for pages 0-31 only).
+*       ScrollWinDown/Left/Right in bitmap modes (X907M6, X908M6,
+*       X909M6) added the page offset (PAGEPX) before the row was
+*       multiplied by 8, so on any page but 0 they scrolled the
+*       wrong part of VDP memory.
+*       ChangeEdgeColor (X93A) always painted page 0.
+*       SetDisPage with init (R2=0) in bitmap modes cleared the
+*       OLD page: PAGEPX was set after the clear (found 12.14.2026
+*       when a second run of this test failed).
+*
+* Steps: mode 6. Cursor (5,10) on page 0, page 1, cursor (7,3),
+*        back to page 0: cursor must be (5,10); page 1 again: (7,3).
+*        SetDisPage 40 must be refused (page stays 1).
+*        A pixel put on page 1 before its init must be gone.
+*        On page 1: one pixel of color 9 at (40,35), then scroll a
+*        window down 1, left 1, right 2, up 1 and follow the pixel;
+*        vacated pixels get the background (blank R7 = 0).
+*        ChangeEdgeColor 5: pixels (2,20) and (250,20) of page 1.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T5S,L6TEST\T5O,,RCO
+*        BIN\LINK L6TEST\T5L
+*********************************************************************
+WS     EQU  >F000
+*
+T5     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R1,6              graphics 4
+       BL   @SETMOD
+       LI   R1,1              page 1 without init: leave a
+       SETO R2                pixel there; the init below
+       BL   @PAGE             must clear it
+       LI   R0,>0E            op >0E, SetPixelColor
+       LI   R1,100
+       LI   R2,100
+       LI   R3,>0900
+       CLR  R4
+       CLR  R6
+       XOP  @VIDEO,0
+       CLR  R1                page 0 again, no init
+       SETO R2
+       BL   @PAGE
+       LI   R1,5
+       LI   R2,10
+       BL   @CURSET
+       LI   R1,1              page 1, initialise it
+       CLR  R2
+       BL   @PAGE
+       LI   R1,7
+       LI   R2,3
+       BL   @CURSET
+       CLR  R1                page 0
+       SETO R2
+       BL   @PAGE
+       BL   @CURGET
+       MOV  R0,R9
+       LI   R10,5
+       BL   @CHK
+       DATA L1
+       MOV  @CCOL,R9
+       LI   R10,10
+       BL   @CHK
+       DATA L2
+       LI   R1,1              page 1
+       SETO R2
+       BL   @PAGE
+       BL   @CURGET
+       MOV  R0,R9
+       LI   R10,7
+       BL   @CHK
+       DATA L3
+       MOV  @CCOL,R9
+       LI   R10,3
+       BL   @CHK
+       DATA L4
+       LI   R1,40             page 40: must be refused
+       SETO R2
+       BL   @PAGE
+       LI   R0,5              op 5, GetDisPage
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       LI   R10,1
+       BL   @CHK
+       DATA L5
+*
+* scrolls on page 1
+*
+       LI   R1,250
+       LI   R2,200
+       BL   @GETPX
+       MOV  R9,@BG
+       BL   @PXTAB
+       DATA PT0
+       LI   R0,>0E            op >0E, SetPixelColor
+       LI   R1,40
+       LI   R2,35
+       LI   R3,>0900
+       CLR  R4
+       CLR  R6
+       XOP  @VIDEO,0
+       LI   R0,7              down 1
+       LI   R1,1
+       BL   @WIN
+       BL   @PXTAB
+       DATA PT1
+       LI   R0,8              left 1
+       LI   R1,1
+       BL   @WIN
+       BL   @PXTAB
+       DATA PT2
+       LI   R0,9              right 2
+       LI   R1,2
+       BL   @WIN
+       BL   @PXTAB
+       DATA PT3
+       LI   R0,6              up 1
+       LI   R1,1
+       BL   @WIN
+       BL   @PXTAB
+       DATA PT4
+*
+       LI   R0,>3A            op >3A, ChangeEdgeColor
+       LI   R1,5
+       XOP  @VIDEO,0
+       BL   @PXTAB
+       DATA PT5
+       CLR  R1                back to page 0
+       SETO R2
+       BL   @PAGE
+       B    @REPORT
+*
+CURSET LI   R0,2              op 2, SetCurPos (R1 row, R2 column)
+       XOP  @VIDEO,0
+       RT
+CURGET LI   R0,3              op 3, GetCurPos: R0 row, R1 column
+       XOP  @VIDEO,0
+       MOV  R1,@CCOL
+       RT
+PAGE   LI   R0,4              op 4, SetDisPage (R1 page, R2 0 = init)
+       XOP  @VIDEO,0
+       RT
+* window rows 2-10, columns 2-20, blank color 0
+WIN    LI   R2,2
+       LI   R3,2
+       LI   R4,10
+       LI   R5,20
+       LI   R6,>20
+       CLR  R7
+       XOP  @VIDEO,0
+       RT
+*
+PT0    DATA 100,100,>FFFF,P0
+       DATA >FFFF
+PT1    DATA 40,43,9,P1
+       DATA 40,35,>FFFF,P2
+       DATA >FFFF
+PT2    DATA 34,43,9,P3
+       DATA 40,43,>FFFF,P4
+       DATA >FFFF
+PT3    DATA 46,43,9,P5
+       DATA 34,43,>FFFF,P6
+       DATA >FFFF
+PT4    DATA 46,35,9,P7
+       DATA 46,43,>FFFF,P8
+       DATA >FFFF
+PT5    DATA 2,20,5,P9
+       DATA 250,20,5,P10
+       DATA >FFFF
+*
+CCOL   DATA 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 5: pages (op 4) and page 1 scrolls, mode 6'
+       BYTE >0D,>0A,0
+L1     TEXT 'Back on page 0: cursor row           '
+       BYTE 0
+L2     TEXT 'Back on page 0: cursor column        '
+       BYTE 0
+L3     TEXT 'Back on page 1: cursor row           '
+       BYTE 0
+L4     TEXT 'Back on page 1: cursor column        '
+       BYTE 0
+L5     TEXT 'SetDisPage 40 refused: page still 1  '
+       BYTE 0
+P0     TEXT 'Init of page 1 cleared old pixel     '
+       BYTE 0
+P1     TEXT 'Page 1 down 1: pixel at (40,43)      '
+       BYTE 0
+P2     TEXT 'Page 1 down 1: (40,35) now background '
+       BYTE 0
+P3     TEXT 'Page 1 left 1: pixel at (34,43)      '
+       BYTE 0
+P4     TEXT 'Page 1 left 1: (40,43) now background '
+       BYTE 0
+P5     TEXT 'Page 1 right 2: pixel at (46,43)     '
+       BYTE 0
+P6     TEXT 'Page 1 right 2: (34,43) background   '
+       BYTE 0
+P7     TEXT 'Page 1 up 1: pixel at (46,35)        '
+       BYTE 0
+P8     TEXT 'Page 1 up 1: (46,43) now background   '
+       BYTE 0
+P9     TEXT 'Page 1 edge color: left (2,20)       '
+       BYTE 0
+P10    TEXT 'Page 1 edge color: right (250,20)    '
+       BYTE 0
+       EVEN
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

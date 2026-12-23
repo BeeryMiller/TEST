@@ -1,0 +1,292 @@
+*********************************************************************
+* T6S  L6 test 6: GCharColor (video op >0B) and SetPixelColor
+*      (op >0E).                                     12.14.2026
+*
+* Bugs: graphics 1 (mode 3) GCharColor took the color table entry
+*       from the screen offset / 8 instead of the character / 8.
+*       Graphics 2/3 SetPixelColor: EOR used a word XOR on a byte
+*       table (wrong bit for odd X), AND cleared the pixel, NOT set
+*       it, and the T ops (8-12) tested the whole pattern byte
+*       instead of the source color. Bitmap SetPixelColor took the
+*       logic op from R6h instead of R4h. Bitmap GCharColor never
+*       matched a character drawn with its top left pixel on (the
+*       inverted pattern kept 2 bits that are not on screen).
+*
+* Steps: mode 3: 'A' at (5,7), color entry 8 = >4A, entry 20 = >13.
+*        GCharColor (5,7) must give >0041 and colors >040A.
+*        mode 4: a list of SetPixelColor calls on one pattern byte,
+*        the byte is read back after each.
+*        mode 6: pixel (20,20) color 5, EOR 3 must give 6; IMP 3 with
+*        R6h = 3 (R4h = 0) must give 3.
+*        mode 6: a character whose top left pixel is on is written
+*        at (3,4) and read back with GCharColor.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T6S,L6TEST\T6O,,RCO
+*        BIN\LINK L6TEST\T6L
+*********************************************************************
+WS     EQU  >F000
+*
+T6     LWPI WS
+       BL   @START
+       DATA TITLE
+*
+* graphics 1
+*
+       LI   R1,3
+       BL   @SETMOD
+       LI   R1,5
+       LI   R2,7
+       LI   R3,CHA
+       LI   R4,1
+       BL   @PUTSTR
+       LI   R1,CTBL
+       LI   R2,8
+       LI   R3,COL8
+       LI   R4,1
+       BL   @VWR
+       LI   R1,CTBL
+       LI   R2,20
+       LI   R3,COL20
+       LI   R4,1
+       BL   @VWR
+       LI   R0,>0B            op >0B, GCharColor
+       LI   R1,5
+       LI   R2,7
+       XOP  @VIDEO,0
+       MOV  R1,@GOT1
+       MOV  R0,R9
+       LI   R10,>0041
+       BL   @CHK
+       DATA L1
+       MOV  @GOT1,R9
+       LI   R10,>040A
+       BL   @CHK
+       DATA L2
+*
+* graphics 2: pixels in the byte at X 8-15, Y 17
+*
+       LI   R1,4
+       BL   @SETMOD
+       LI   R1,PTBL
+       LI   R2,521
+       LI   R3,ZERO
+       LI   R4,1
+       BL   @VWR
+       LI   R12,PIXT
+T6A    MOV  *R12+,R1          X
+       JLT  T6B
+       LI   R0,>0E
+       LI   R2,17
+       MOV  *R12+,R3          colors
+       MOV  *R12+,R4          logic op
+       CLR  R6
+       XOP  @VIDEO,0
+       LI   R1,PTBL
+       LI   R2,521
+       LI   R3,GOT1
+       LI   R4,1
+       BL   @VRD
+       CLR  R9
+       MOVB @GOT1,R9
+       SWPB R9
+       MOV  *R12+,R10
+       MOV  *R12+,R8
+       BL   @CHKR
+       JMP  T6A
+*
+* graphics 4: logic op register
+*
+T6B    LI   R1,6
+       BL   @SETMOD
+       LI   R0,>0E
+       LI   R1,20
+       LI   R2,20
+       LI   R3,>0500
+       CLR  R4
+       CLR  R6
+       XOP  @VIDEO,0
+       LI   R0,>0E
+       LI   R1,20
+       LI   R2,20
+       LI   R3,>0300
+       LI   R4,>0300          EOR in R4h
+       CLR  R6
+       XOP  @VIDEO,0
+       LI   R1,20
+       LI   R2,20
+       BL   @GETPX
+       LI   R10,6
+       BL   @CHK
+       DATA L3
+       LI   R0,>0E
+       LI   R1,20
+       LI   R2,20
+       LI   R3,>0300
+       CLR  R4                IMP in R4h
+       LI   R6,>0300          (EOR in R6h must be ignored)
+       XOP  @VIDEO,0
+       LI   R1,20
+       LI   R2,20
+       BL   @GETPX
+       LI   R10,3
+       BL   @CHK
+       DATA L4
+*
+* graphics 4: GCharColor of a character with its top left pixel on
+*
+       LI   R0,>24            op >24, CharPatDefGet: get all 256
+       LI   R1,FONT
+       LI   R2,256
+       CLR  R3
+       SETO R4
+       XOP  @VIDEO,0
+       BL   @FIND
+       MOV  R12,R12
+       JNE  T6C
+       CLR  R9                no such character in this font
+       CLR  R10
+       BL   @CHK
+       DATA L5
+       JMP  T6D
+T6C    SWPB R12
+       MOVB R12,@CHX
+       SWPB R12
+       LI   R1,3
+       LI   R2,4
+       LI   R3,CHX
+       LI   R4,1
+       BL   @PUTSTR
+       LI   R0,>0B
+       LI   R1,3
+       LI   R2,4
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       MOV  R12,R10
+       BL   @CHK
+       DATA L6
+T6D    LI   R1,3              control: 'A' (top left pixel off)
+       LI   R2,6
+       LI   R3,CHA
+       LI   R4,1
+       BL   @PUTSTR
+       LI   R0,>0B
+       LI   R1,3
+       LI   R2,6
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       LI   R10,>0041
+       BL   @CHK
+       DATA L7
+       B    @REPORT
+*
+* FIND: R12 = first character 32-255 whose pattern has the top left
+*       bit on, no bits in the 2 right columns, and no lower code
+*       with the same or the inverted (>FC) pattern; 0 if none
+*
+FIND   LI   R12,32
+FND1   MOV  R12,R1
+       SLA  R1,3
+       AI   R1,FONT           R1 -> pattern of R12
+       MOVB *R1,R2
+       JGT  FND8              top left bit off (also catches 0)
+       JEQ  FND8
+       MOV  R1,R3
+       LI   R4,8
+FND2   MOVB *R3+,R2
+       ANDI R2,>0300
+       JNE  FND8              bits in the right 2 columns
+       DEC  R4
+       JNE  FND2
+       LI   R5,FONT           R5 -> lower character d
+FND3   C    R5,R1
+       JHE  FND9              no lower match: found
+       MOV  R5,R3
+       MOV  R1,R6
+       LI   R4,8
+       CLR  R7                differences, same pattern
+       CLR  R8                differences, inverted pattern
+FND4   MOVB *R3,R2
+       CB   R2,*R6
+       JEQ  FND5
+       INC  R7
+FND5   MOVB *R6,R0
+       INV  R0
+       ANDI R0,>FC00
+       CB   R2,R0
+       JEQ  FND6
+       INC  R8
+FND6   INC  R3
+       INC  R6
+       DEC  R4
+       JNE  FND4
+       MOV  R7,R7
+       JEQ  FND8              same as a lower code
+       MOV  R8,R8
+       JEQ  FND8
+       AI   R5,8
+       JMP  FND3
+FND8   INC  R12
+       CI   R12,256
+       JL   FND1
+       CLR  R12
+FND9   RT
+*
+* X, colors (R3), logic op (R4), wanted byte, label
+*
+PIXT   DATA 9,>0F00,>0000,>40,S1
+       DATA 9,>0F00,>0300,>00,S2
+       DATA 11,>0F00,>0300,>10,S3
+       DATA 11,>0F00,>0400,>00,S4
+       DATA 12,>0000,>0800,>00,S5
+       DATA 12,>0500,>0800,>08,S6
+       DATA 12,>0500,>0100,>08,S7
+       DATA 13,>0500,>0200,>0C,S8
+       DATA >FFFF
+*
+GOT1   DATA 0
+CHA    TEXT 'A'
+CHX    BYTE 0
+COL8   BYTE >4A
+COL20  BYTE >13
+ZERO   BYTE 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 6: GCharColor (>0B), SetPixelColor (>0E)'
+       BYTE >0D,>0A,0
+L1     TEXT 'Mode 3 GCharColor: character        '
+       BYTE 0
+L2     TEXT 'Mode 3 GCharColor: colors (entry 8) '
+       BYTE 0
+L3     TEXT 'Mode 6 pixel 5 EOR 3 (R4h op)       '
+       BYTE 0
+L4     TEXT 'Mode 6 IMP 3, R6h ignored           '
+       BYTE 0
+L5     TEXT 'Mode 6 inverted char: none in font  '
+       BYTE 0
+L6     TEXT 'Mode 6 GCharColor, top left pixel on'
+       BYTE 0
+L7     TEXT 'Mode 6 GCharColor of A (control)    '
+       BYTE 0
+S1     TEXT 'Mode 4 IMP x=9: byte               '
+       BYTE 0
+S2     TEXT 'Mode 4 EOR x=9 (odd bit): byte     '
+       BYTE 0
+S3     TEXT 'Mode 4 EOR x=11: byte              '
+       BYTE 0
+S4     TEXT 'Mode 4 NOT x=11 clears: byte       '
+       BYTE 0
+S5     TEXT 'Mode 4 TIMP color 0 x=12: no change'
+       BYTE 0
+S6     TEXT 'Mode 4 TIMP color 5 x=12: sets     '
+       BYTE 0
+S7     TEXT 'Mode 4 AND x=12 keeps: byte        '
+       BYTE 0
+S8     TEXT 'Mode 4 OR x=13: byte               '
+       BYTE 0
+       EVEN
+FONT   BSS  2048
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

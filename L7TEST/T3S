@@ -1,0 +1,160 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T3S  L7 test 3: virtual pages past 255.        12.13.2026
+*
+* Bug: op 1 and op 7 accepted any virtual page number. GenREF says
+*      a task has 256 virtual pages (2 MB). A list longer than 254
+*      nodes makes system op >0E (used by the DSR code) write past
+*      >1FFD in system page zero, over its own count word at >1FFE
+*      and on into >2000.
+*
+* Part A: op 1, one page at virtual page 300.
+*         Buggy: error 0 and the list grows to 301. Fixed: error 1.
+* Part B: declare a 2 page shared group, attach it at page 255
+*         (it would need pages 255 and 256).
+*         Buggy: error 0. Fixed: error 7. (On a buggy MDOS this
+*         also needs padding nodes, so test 1's bug hides where the
+*         pages went; the error code alone shows the missing check.)
+*
+* Nothing is printed until the long lists have been removed, so no
+* DSR call can run while a list is longer than 254 entries.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T3S,L7TEST\T3O,,RCO
+*        BIN\LINK L7TEST\T3L
+*********************************************************************
+WS     EQU  >F000
+*
+T3     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+*
+* part A: one page at virtual page 300
+*
+       LI   R0,1
+       LI   R1,1
+       LI   R2,300
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,@RA1
+       JNE  T3A
+       BL   @GETLST           allocated: how long is the list?
+       MOV  R9,@LENA
+       LI   R0,2              and give the page back
+       LI   R1,1
+       LI   R2,300
+       XOP  @MEMX,0
+*
+* part B: two pages at A, declared shared, attached at 255
+*
+T3A    BL   @GETLST
+       MOV  R9,@APAGE
+       LI   R0,1
+       LI   R1,2
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T3B
+       BL   @PRVAL
+       DATA EOP1
+       B    @T3RPT
+*
+T3B    LI   R4,>00E7          find an unused shared type
+T3C    LI   R0,5
+       LI   R1,2
+       MOV  @APAGE,R2
+       MOV  R4,R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T3D
+       CI   R0,5
+       JNE  T3E
+       DEC  R4
+       CI   R4,>00E0
+       JHE  T3C
+T3E    BL   @PRVAL
+       DATA EOP5
+       LI   R0,2              free the two pages
+       LI   R1,2
+       MOV  @APAGE,R2
+       XOP  @MEMX,0
+       B    @T3RPT
+*
+T3D    MOV  R4,@TYPE
+       LI   R0,7
+       MOV  @TYPE,R1
+       LI   R2,255
+       XOP  @MEMX,0
+       MOV  R0,@RB7
+*
+       LI   R0,6              release the group (frees both pages
+       MOV  @TYPE,R1          on a fixed MDOS)
+       XOP  @MEMX,0
+       SETO @PARTB
+*
+* report
+*
+T3RPT  MOV  @RA1,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @LENA,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @PARTB,R0
+       JEQ  T3G
+       MOV  @TYPE,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @RB7,R9
+       BL   @PRVAL
+       DATA M4
+*
+T3G    MOV  @RA1,R0
+       CI   R0,1
+       JNE  T3BAD
+       MOV  @PARTB,R0
+       JEQ  T3BAD
+       MOV  @RB7,R0
+       CI   R0,7
+       JNE  T3BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T3BAD  BL   @PRINT
+       DATA FAILM
+       BL   @PRINT
+       DATA M6
+       B    @DONE
+*
+RA1    DATA 0
+LENA   DATA 0
+APAGE  DATA 0
+TYPE   DATA 0
+RB7    DATA 0
+PARTB  DATA 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 3: virtual pages past 255'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 for part B failed, error '
+       BYTE 0
+EOP5   TEXT 'Op 5 failed (types >E0->E7 in use?), error '
+       BYTE 0
+M1     TEXT 'A: op 1 at page 300 (expect 0001) ..... '
+       BYTE 0
+M2     TEXT 'A: list length if allowed (buggy 012D)  '
+       BYTE 0
+M3     TEXT 'B: shared type used ................... '
+       BYTE 0
+M4     TEXT 'B: op 7 at page 255 (expect 0007) ..... '
+       BYTE 0
+M6     TEXT 'On a buggy MDOS part B also hits the op 7 padding bug'
+       BYTE >0D,>0A
+       TEXT '(test 1) and leaves the shared type defined.'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+*
+       END

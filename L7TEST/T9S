@@ -1,0 +1,277 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T9S  L7 test 9: a task exits while the node table is empty.
+*                                                       12.14.2026
+* Bug: Free Task (op 9, run by OSOP0 at task exit) called FRESUB
+*      for each private page while all of the task's own nodes were
+*      still in use; they were only freed by TRIM at the very end.
+*      FRESUB needs a free node to put a page on the free list, so
+*      with the table empty every private page of the task was lost
+*      until MDOS was rebooted.
+*
+* Steps:
+*   1. Allocate pages A, A+1, A+2. A becomes a 1 page shared group
+*      (the mailbox), mapped at >4000.
+*   2. Allocate one high page P, so the list has holes up to P,
+*      then FORK. The child gets copies of the private pages and of
+*      every hole, so it holds most of the free nodes. It waits for
+*      'GO' at >4000 (or about 100 seconds), then exits. The parent
+*      frees P, and its holes go back to the free node list.
+*   3. The parent uses up the rest: 1 page shared groups (3 nodes
+*      each) only if still needed, then one allocation at a high
+*      page K, as in test 5, then frees A+1 to spend the last node.
+*      The free node count (see TKERNEL) must now be 0.
+*   4. 'GO': the child exits with BLWP @0 while the table is empty.
+*      The parent waits until the mailbox REFCNT is back to 1.
+*   5. Clean-up, and the free page count is compared with the start.
+*   Buggy: the child's private pages are lost (free pages at the end
+*          are lower than at the start).
+*   Fixed: free pages at the end are the same as at the start.
+*
+* If the parent cannot empty the table without taking the last 8
+* free pages, the test reports NOT REACHABLE. Progress lines show
+* how far it got.
+* This program must stay below >2000 (it is well under 8K).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T9S,L7TEST\T9O,,RCO
+*        BIN\LINK L7TEST\T9L
+*********************************************************************
+WS     EQU  >F000
+*
+T9     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @NODCNT
+       CI   R9,>FFFF
+       JNE  T9A
+       BL   @PRINT
+       DATA KNOTF
+       B    @DONE
+*
+T9A    BL   @FREECT
+       MOV  R9,@FREE0
+       BL   @GETLST
+       MOV  R9,@APAGE
+       MOV  R9,@LCUR
+       LI   R0,1              pages A, A+1, A+2
+       LI   R1,3
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T9B
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+T9X    B    @T9CL             (early errors: T9CL is out of jump range)
+*
+T9B    BL   @DECLR            A is the mailbox group
+       MOV  R9,@ER05
+       JNE  T9X
+       MOV  @GTYP,@MTYPE
+       LI   R0,3              map it at >4000
+       MOV  @APAGE,R1
+       LI   R2,2
+       XOP  @MEMX,0
+       MOV  R0,@ER03
+       JNE  T9X
+       CLR  @>4000
+*
+       BL   @PRINT
+       DATA MS1
+       MOV  @APAGE,R0         the child copies holes A+3..P-1 so it
+       AI   R0,3              holds most of the free nodes
+       MOV  R0,@LCUR
+       BL   @SINK
+       MOV  R9,@ERFK
+       CI   R9,>FFFF
+       JEQ  T9CL              fork failed, no child
+       MOV  @SNKP,@PHI
+       MOV  @MTYPE,@KTYPE
+       BL   @GRPRC
+       MOV  R9,@RCF           mailbox REFCNT with the child (2)
+*
+* use up the rest of the free nodes (LCUR is A+3 again)
+*
+       BL   @PRINT
+       DATA MS2
+       LI   R0,256            K = LCUR + free - 1 must be <= 255
+       MOV  R0,@RLIM
+       BL   @RESRV
+       MOV  R9,@ERRS
+       JNE  T9GO
+       MOV  @NFREE,R0
+       JEQ  T9E               already empty
+       A    @LCUR,R0
+       DEC  R0
+       MOV  R0,@K
+       LI   R0,1              one page at K, padding uses all but 1
+       LI   R1,1
+       MOV  @K,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,@ER1K
+       JNE  T9GO
+       LI   R0,2              free A+1, FRESUB takes the last node
+       LI   R1,1
+       MOV  @APAGE,R2
+       INC  R2
+       XOP  @MEMX,0
+       MOV  R0,@ER2S
+       JNE  T9GO
+T9E    BL   @NODCNT
+       MOV  R9,@NEMPTY        must be 0
+*
+T9GO   MOV  @NGRP,@NGRPM
+       BL   @PRINT
+       DATA MS3
+       MOV  @GOVAL,@>4000     let the child exit
+       LI   R0,1
+       MOV  R0,@WANT
+       BL   @WAITRC           mailbox REFCNT back to 1 = child gone
+       MOV  R9,@TMOUT
+       BL   @PRINT
+       DATA MS4
+       BL   @NODCNT
+       MOV  R9,@NAFT
+*
+T9CL   BL   @FREGRP           all groups, including the mailbox
+       LI   R0,2              every page from A up
+       LI   R1,256
+       S    @APAGE,R1
+       MOV  @APAGE,R2
+       XOP  @MEMX,0
+       BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @ER05,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @ER03,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @ERFK,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @RCF,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @PHI,R9
+       BL   @PRVAL
+       DATA M12
+       MOV  @NGRPM,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @K,R9
+       BL   @PRVAL
+       DATA M6
+       MOV  @NEMPTY,R9
+       BL   @PRVAL
+       DATA M7
+       MOV  @TMOUT,R9
+       BL   @PRVAL
+       DATA M8
+       MOV  @NAFT,R9
+       BL   @PRVAL
+       DATA M9
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M10
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M11
+*
+       MOV  @ER05,R0
+       JNE  T9NR
+       MOV  @ER03,R0
+       JNE  T9NR
+       C    @ERFK,@HFFFF
+       JEQ  T9INC
+       MOV  @TMOUT,R0
+       JNE  T9INC
+       MOV  @NEMPTY,R0
+       JNE  T9NR
+       C    @FREE0,@FREE1
+       JNE  T9BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T9BAD  BL   @PRINT
+       DATA FAILM
+       BL   @PRINT
+       DATA MLOST
+       B    @DONE
+T9NR   BL   @PRINT
+       DATA NOTRM
+       B    @DONE
+T9INC  BL   @PRINT
+       DATA INCM
+       B    @DONE
+*
+APAGE  DATA 0
+MTYPE  DATA 0
+K      DATA 0
+PHI    DATA 0
+RCF    DATA 0
+NGRPM  DATA 0
+ER05   DATA >FFFF
+ER03   DATA >FFFF
+ERFK   DATA >FFFF
+ERRS   DATA 0
+ER1K   DATA 0
+ER2S   DATA 0
+NEMPTY DATA >FFFF
+TMOUT  DATA 0
+NAFT   DATA 0
+FREE0  DATA 0
+FREE1  DATA 0
+HFFFF  DATA >FFFF
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 9: task exit with the node table empty'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+M1     TEXT 'Op 5 mailbox group (expect 0000) ...... '
+       BYTE 0
+M2     TEXT 'Op 3 map mailbox (expect 0000) ........ '
+       BYTE 0
+M3     TEXT 'FORK, child page (not FFFF) ........... '
+       BYTE 0
+M4     TEXT 'Mailbox REFCNT with child (0002) ...... '
+       BYTE 0
+M5     TEXT 'Groups held (incl. mailbox) ........... '
+       BYTE 0
+M6     TEXT 'High page K used to spend nodes ....... '
+       BYTE 0
+M7     TEXT 'Free nodes when child exits (0000) .... '
+       BYTE 0
+M8     TEXT 'Child exit timed out (expect 0000) .... '
+       BYTE 0
+M9     TEXT 'Free nodes after child exit ........... '
+       BYTE 0
+M10    TEXT 'Free pages at start ................... '
+       BYTE 0
+M11    TEXT 'Free pages at end (expect same) ....... '
+       BYTE 0
+M12    TEXT 'High page P, holes copied by child .... '
+       BYTE 0
+MS1    TEXT 'Starting the child task ...'
+       BYTE >0D,>0A,0
+MS2    TEXT 'Using up the free nodes ...'
+       BYTE >0D,>0A,0
+MS3    TEXT 'Telling the child to exit ...'
+       BYTE >0D,>0A,0
+MS4    TEXT 'Child is gone.'
+       BYTE >0D,>0A,0
+MLOST  TEXT 'The private pages of the child task were lost at exit.'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+       COPY "L7TEST\TKERNEL"
+*
+       END

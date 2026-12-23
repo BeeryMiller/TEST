@@ -1,0 +1,166 @@
+*********************************************************************
+* T1S  L9 test 1: Parse Filename (XOP 9 op 8) fixes   12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Fix 1: on a parse error ERRSYN did MOV @4(R9),R2 / MOVB @NIL,*R2,
+*        R9 pointing into the name, so a zero byte went to an
+*        address made of two name characters. Here the name is
+*        ":ABC" + 2 bytes that form the address of SENT as the XOP
+*        sees it (>4000 + SENT). Fixed: SENT stays >AA and the
+*        output length byte is set to 0.
+* Fix 6: R0 (end delimiter) lost the page carry when the name
+*        crossed an 8K page. Name "DSK1.AB" at >1FFC ends at >2003.
+* Fix 7: ".name" copy: a name exactly the buffer size was an
+*        error, and a buffer size of 0 wrapped and overran.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L9TEST\T1S,L9TEST\T1O,,RCO
+*        BIN\LINK L9TEST\T1L
+*********************************************************************
+WS     EQU  >F000
+*
+T1     LWPI WS
+       BL   @START
+       DATA TITLE
+*
+* fix 1
+*
+       LI   R1,SENT
+       AI   R1,>4000          where the old code writes the zero
+       MOVB R1,@STR1+4
+       SWPB R1
+       MOVB R1,@STR1+5
+       LI   R2,OUT1
+       CLR  R3
+       BL   @X9
+       DATA 8,STR1
+       MOV  R1,R9
+       LI   R10,>FFFF
+       BL   @CHK
+       DATA L1A
+       BL   @CHKB
+       DATA SENT,>00AA,L1B
+       BL   @CHKB
+       DATA OUT1,0,L1C
+*
+*;C+ 12.14.2026 fix 6: the name goes across >2000 inside this
+*;C+ program's own image (PAD6 below makes it reach past >2000), so
+*;C+ page 1 is loaded and mapped by LOADF; memory ops 1 and 3 are
+*;C+ no longer used (they made the test depend on op 3 mapping)
+; C- * fix 6: get page 1 (>2000) and put the name across >2000
+; C- *
+; C-        LI   R0,1              memory op 1, get pages
+; C-        LI   R1,1              one page
+; C-        LI   R2,1              at local page 1
+; C-        CLR  R3
+; C-        XOP  @SEVEN,0
+; C-        MOV  R0,R9
+; C-        CLR  R10
+; C-        BL   @CHK
+; C-        DATA L6A
+; C-        MOV  R9,R9             (CHK keeps R9)
+; C-        JNE  T1B               no page, skip
+; C- *;C+ 12.14.2026 op 1 only adds local page 1 to the task's list;
+; C- *;C+ op 3 is needed to map it into the window at >2000
+; C-        LI   R0,3              memory op 3, map local page
+; C-        LI   R1,1              local page 1
+; C-        LI   R2,1              at execution page 1 (>2000)
+; C-        XOP  @SEVEN,0
+; C-        MOV  R0,R9
+; C-        CLR  R10
+; C-        BL   @CHK
+; C-        DATA L6D
+; C-        MOV  R9,R9
+; C-        JNE  T1B               not mapped, skip
+       LI   R1,TXT6
+       LI   R2,>1FFC
+T1L1   MOVB *R1+,*R2+
+       CI   R1,TXT6+8
+       JL   T1L1
+       LI   R2,OUT2
+       CLR  R3
+       BL   @X9
+       DATA 8,>1FFC
+       MOV  R1,@SAVE1
+       MOV  R0,R9
+       LI   R10,>2003
+       BL   @CHK
+       DATA L6B
+       BL   @CHKW
+       DATA SAVE1,0,L6C
+*
+* fix 7
+*
+T1B    LI   R2,OUT3           buffer size 8, name 8 chars
+       CLR  R3
+       BL   @X9
+       DATA 8,TXT7
+       MOV  R1,R9
+       CLR  R10
+       BL   @CHK
+       DATA L7A
+       BL   @CHKB
+       DATA OUT3,8,L7B
+       LI   R2,OUT4           buffer size 0
+       CLR  R3
+       BL   @X9
+       DATA 8,TXT7
+       MOV  R1,R9
+       LI   R10,>FFFF
+       BL   @CHK
+       DATA L7C
+       BL   @CHKB
+       DATA OUT4+1,>005A,L7D
+*
+       B    @REPORT
+*
+SAVE1  DATA 0
+OUT1   BYTE 40
+       BSS  41
+OUT2   BYTE 40
+       BSS  41
+OUT3   BYTE 8
+       BSS  9
+OUT4   BYTE 0
+       TEXT 'ZZZZZZZZZZ'
+SENT   BYTE >AA
+       EVEN
+STR1   TEXT ':ABC'
+       BYTE 0,0,0             address bytes, then end of name
+TXT6   TEXT 'DSK1.AB'
+       BYTE 0
+TXT7   TEXT 'DSK1.ABC'
+       BYTE 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L9 test 1: Parse Filename (op 8)'
+       BYTE >0D,>0A,0
+L1A    TEXT 'fix 1 ":ABC" error R1       '
+       BYTE 0
+L1B    TEXT 'fix 1 SENT byte not zeroed  '
+       BYTE 0
+L1C    TEXT 'fix 1 output length set to 0'
+       BYTE 0
+L6A    TEXT 'fix 6 got page 1 (mem op 1) '
+       BYTE 0
+L6D    TEXT 'fix 6 page 1 mapped (op 3)  '
+       BYTE 0
+L6B    TEXT 'fix 6 R0 end across >2000   '
+       BYTE 0
+L6C    TEXT 'fix 6 no error R1           '
+       BYTE 0
+L7A    TEXT 'fix 7 8 chars in size 8, R1 '
+       BYTE 0
+L7B    TEXT 'fix 7 length byte 8         '
+       BYTE 0
+L7C    TEXT 'fix 7 size 0 gives error    '
+       BYTE 0
+L7D    TEXT 'fix 7 byte after size-0 buf '
+       BYTE 0
+       EVEN
+*;C+ 12.14.2026 padding so the image covers >1FFC->2003 (page 1)
+PAD6   BSS  >1C00         ;C+
+*
+       COPY "L9TEST\TCOMMON"
+*
+       END

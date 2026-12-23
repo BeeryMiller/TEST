@@ -1,0 +1,155 @@
+*********************************************************************
+* T4S  L9 test 4: Validate Time / Validate Date (XOP 9 ops 0, 3)
+*                                                     12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Fix 5: CTIME only checked each digit, so hours 24-29 were valid.
+* Fix 4: CDATE compared the day with a word from the byte table
+*        MLEN, so the day was never checked; and Feb 29 is now only
+*        valid in a leap year.
+* The clock chip registers (>F130..>F13F) are written directly to
+* make bad times and dates, with a weekday that matches what the
+* old code computes, so only the day check can catch them:
+*        04-31-26 with weekday 6 (as 05-01-26, a Friday)
+*        02-29-26 with weekday 1 (as 03-01-26, a Sunday)
+* The clock is saved first and set back at the end.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L9TEST\T4S,L9TEST\T4O,,RCO
+*        BIN\LINK L9TEST\T4L
+*********************************************************************
+WS     EQU  >F000
+HOUR1  EQU  >F136
+HOUR10 EQU  >F137
+DAY1   EQU  >F138
+DAY10  EQU  >F139
+WEEKDA EQU  >F13E
+*
+T4     LWPI WS
+       BL   @START
+       DATA TITLE
+       BL   @SAVCLK
+*
+* time
+*
+       BL   @X9
+       DATA 2,S1              "20:00:00"
+       BL   @X9
+       DATA 0,0
+       BL   @CHKEQ
+       DATA L1
+       BL   @POKE
+       DATA HOUR1,3           23
+       BL   @X9
+       DATA 0,0
+       BL   @CHKEQ
+       DATA L2
+       BL   @POKE
+       DATA HOUR1,4           24
+       BL   @X9
+       DATA 0,0
+       BL   @CHKNE
+       DATA L3
+       BL   @POKE
+       DATA HOUR1,9           29
+       BL   @X9
+       DATA 0,0
+       BL   @CHKNE
+       DATA L4
+       BL   @POKE
+       DATA HOUR10,1          19
+       BL   @X9
+       DATA 0,0
+       BL   @CHKEQ
+       DATA L5
+*
+* date
+*
+       BL   @X9
+       DATA 5,S2              "04/30/26"
+       BL   @X9
+       DATA 3,0
+       BL   @CHKEQ
+       DATA L6
+       BL   @POKE
+       DATA DAY1,1            04-31-26
+       BL   @POKE
+       DATA WEEKDA,6
+       BL   @X9
+       DATA 3,0
+       BL   @CHKNE
+       DATA L7
+*
+       BL   @X9
+       DATA 5,S3              "02/28/26"
+       BL   @POKE
+       DATA DAY1,9            02-29-26
+       BL   @POKE
+       DATA WEEKDA,1
+       BL   @X9
+       DATA 3,0
+       BL   @CHKNE
+       DATA L8
+*
+       BL   @X9
+       DATA 5,S4              "02/29/28"
+       BL   @X9
+       DATA 3,0
+       BL   @CHKEQ
+       DATA L9
+*
+       BL   @RSTCLK
+       B    @REPORT
+*
+* POKE  BL @POKE / DATA register,value
+*       stop the clock, write one register, start it again
+*
+POKE   MOV  *R11+,R1
+       MOV  *R11+,R2
+       SWPB R2                value to the high byte
+       MOVB @H05,@>F130       clock stop (as STRTIM does)
+       MOVB R2,*R1
+       MOVB @H03,@>F130       clock run
+       RT
+*
+H03    BYTE >03
+H05    BYTE >05
+       EVEN
+       BYTE 0,8
+S1     TEXT '20:00:00'
+       EVEN
+       BYTE 0,8
+S2     TEXT '04/30/26'
+       EVEN
+       BYTE 0,8
+S3     TEXT '02/28/26'
+       EVEN
+       BYTE 0,8
+S4     TEXT '02/29/28'
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L9 test 4: Validate Time and Date (ops 0, 3)'
+       BYTE >0D,>0A,0
+L1     TEXT 'time 20:00 valid (was ok)  '
+       BYTE 0
+L2     TEXT 'time 23:00 valid (was ok)  '
+       BYTE 0
+L3     TEXT 'time 24:00 invalid          '
+       BYTE 0
+L4     TEXT 'time 29:00 invalid          '
+       BYTE 0
+L5     TEXT 'time 19:00 valid (was ok)  '
+       BYTE 0
+L6     TEXT 'date 04-30-26 valid (ok)   '
+       BYTE 0
+L7     TEXT 'date 04-31-26 invalid       '
+       BYTE 0
+L8     TEXT 'date 02-29-26 invalid       '
+       BYTE 0
+L9     TEXT 'date 02-29-28 valid (ok)   '
+       BYTE 0
+       EVEN
+*
+       COPY "L9TEST\TCOMMON"
+*
+       END

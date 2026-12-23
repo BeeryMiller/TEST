@@ -1,0 +1,168 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T8S  L7 test 8: one node lost every time a program ends.
+*                                                       12.14.2026
+* Bug: LOADF and FORK get a new task's header page with op >0A.
+*      That call also hands out the node that becomes node 0 of the
+*      task's page list. When the task exits, OSOP0 in HEAD\OSHEAD2S
+*      frees the other nodes with op 9 and the header page with op
+*      >0B, but never gave node 0 back. LOADF's failed-load path
+*      (DUMP00 in L9\LOADF2S) had the same gap. Every run cost one
+*      of the 480 nodes until MDOS was rebooted.
+*
+* L7 has no call that reports free nodes, so this test counts them
+* in L7's own variables (see TKERNEL).
+*
+* Part A: LOADF with an empty program name, 8 times. LOADF builds a
+*         task header, finds the name empty, and goes to DUMP00.
+* Part B: FORK 8 times; each child exits at once with BLWP @0.
+*   Buggy: free nodes drop by 8 in part A (LOADF2S) and by 8 in
+*          part B (OSOP0).
+*   Fixed: free nodes and free pages are the same at the end.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T8S,L7TEST\T8O,,RCO
+*        BIN\LINK L7TEST\T8L
+*********************************************************************
+WS     EQU  >F000
+*
+T8     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @NODCNT
+       MOV  R9,@N0
+       CI   R9,>FFFF
+       JNE  T8A
+       BL   @PRINT
+       DATA KNOTF
+       B    @DONE
+*
+T8A    BL   @FREECT
+       MOV  R9,@FREE0
+       LI   R4,8              part A: 8 loads with an empty name
+T8A1   LI   R0,9              LOADF
+       LI   R1,NONAME
+       XOP  @NINE,0
+       MOV  R0,@ERLD
+       DEC  R4
+       JNE  T8A1
+       BL   @NODCNT
+       MOV  R9,@N1
+*
+       LI   R4,8              part B: 8 forks, each child exits
+T8B1   BL   @FREECT
+       MOV  R9,@WANT          free pages before this fork
+       LI   R0,10             FORK
+       XOP  @NINE,0
+       JMP  T8B2              the parent continues here
+       BLWP @0                the child starts here, and exits
+T8B2   MOV  R0,@ERFK
+       CI   R0,>FFFF
+       JEQ  T8B9              fork failed
+       BL   @WAITFR           wait until the child's pages are back
+       MOV  R9,@TMOUT
+       JNE  T8B9
+       DEC  R4
+       JNE  T8B1
+T8B9   BL   @NODCNT
+       MOV  R9,@N2
+       BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @N0,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @ERLD,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @N1,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @ERFK,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @TMOUT,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @N2,R9
+       BL   @PRVAL
+       DATA M6
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M7
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M8
+*
+       C    @ERFK,@HFFFF
+       JEQ  T8INC
+       MOV  @TMOUT,R0
+       JNE  T8INC
+       CLR  R5                R5 <> 0 = a leak was seen
+       C    @N1,@N0
+       JEQ  T8V1
+       SETO R5
+       BL   @PRINT
+       DATA MLOAD
+T8V1   C    @N2,@N1
+       JEQ  T8V2
+       SETO R5
+       BL   @PRINT
+       DATA MEXIT
+T8V2   C    @FREE1,@FREE0
+       JEQ  T8V3
+       SETO R5
+T8V3   MOV  R5,R5
+       JNE  T8BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T8BAD  BL   @PRINT
+       DATA FAILM
+       B    @DONE
+T8INC  BL   @PRINT
+       DATA INCM
+       B    @DONE
+*
+N0     DATA 0
+N1     DATA 0
+N2     DATA 0
+ERLD   DATA 0
+ERFK   DATA 0
+TMOUT  DATA 0
+FREE0  DATA 0
+FREE1  DATA 0
+HFFFF  DATA >FFFF
+NONAME BYTE 0                 empty program name
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 8: node lost at program exit'
+       BYTE >0D,>0A,0
+M1     TEXT 'Free nodes at start ................... '
+       BYTE 0
+M2     TEXT 'LOADF empty name error (expect 0002) .. '
+       BYTE 0
+M3     TEXT 'Free nodes after 8 loads (expect same)  '
+       BYTE 0
+M4     TEXT 'Last FORK, child page (not FFFF) ...... '
+       BYTE 0
+M5     TEXT 'Child exit timed out (expect 0000) .... '
+       BYTE 0
+M6     TEXT 'Free nodes after 8 forks (expect same)  '
+       BYTE 0
+M7     TEXT 'Free pages at start ................... '
+       BYTE 0
+M8     TEXT 'Free pages at end (expect same) ....... '
+       BYTE 0
+MLOAD  TEXT 'Failed loads lose a node (LOADF2S DUMP00).'
+       BYTE >0D,>0A,0
+MEXIT  TEXT 'Program exit loses a node (HEAD OSOP0).'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+       COPY "L7TEST\TKERNEL"
+*
+       END

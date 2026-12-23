@@ -1,0 +1,160 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T4S  L7 test 4: shared group reference count.  12.13.2026
+*
+* Bug: op 7 adds 1 to the group's REFCNT every time a task attaches
+*      the group, but op 6 (and Free Task) remove every node of that
+*      type from the task and subtract only 1. A task that declared
+*      a group and also attached it, or attached it twice, leaves
+*      REFCNT above 0 forever: the type stays defined and its pages
+*      are never returned to the free pool.
+*
+* Steps: allocate pages A, A+1, A+2; free A+1 so it is a hole (no
+*        padding needed, so test 1's bug does not interfere);
+*        declare A as a 1 page group (REFCNT 1); attach the group at
+*        A+1 (REFCNT 2); release the type once with op 6; op 8 then
+*        tells whether the type still exists.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T4S,L7TEST\T4O,,RCO
+*        BIN\LINK L7TEST\T4L
+*********************************************************************
+WS     EQU  >F000
+*
+T4     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @FREECT
+       MOV  R9,@FREE0
+       BL   @GETLST
+       MOV  R9,@APAGE
+*
+       LI   R0,1              pages A, A+1, A+2
+       LI   R1,3
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T4A
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+*
+T4A    LI   R0,2              free A+1, leaving a hole
+       LI   R1,1
+       MOV  @APAGE,R2
+       INC  R2
+       XOP  @MEMX,0
+*
+       LI   R4,>00E7          declare A as a group
+T4B    LI   R0,5
+       LI   R1,1
+       MOV  @APAGE,R2
+       MOV  R4,R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T4D
+       CI   R0,5
+       JNE  T4C
+       DEC  R4
+       CI   R4,>00E0
+       JHE  T4B
+T4C    BL   @PRVAL
+       DATA EOP5
+       B    @DONE
+*
+T4D    MOV  R4,@TYPE
+       LI   R0,7              attach it at A+1
+       MOV  @TYPE,R1
+       MOV  @APAGE,R2
+       INC  R2
+       XOP  @MEMX,0
+       MOV  R0,@ER07
+*
+       LI   R0,6              release the type once
+       MOV  @TYPE,R1
+       XOP  @MEMX,0
+       MOV  R0,@ER06
+       LI   R0,8              does the type still exist?
+       MOV  @TYPE,R1
+       XOP  @MEMX,0
+       MOV  R0,@ER08
+*
+       LI   R0,2              free A+2 (and the A, A+1 holes)
+       LI   R1,3
+       MOV  @APAGE,R2
+       XOP  @MEMX,0
+       BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @TYPE,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @ER07,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @ER06,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @ER08,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M6
+*
+       MOV  @ER07,R0
+       JNE  T4BAD
+       MOV  @ER08,R0
+       CI   R0,6
+       JNE  T4BAD
+       C    @FREE0,@FREE1
+       JNE  T4BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T4BAD  BL   @PRINT
+       DATA FAILM
+       BL   @PRINT
+       DATA M7
+       B    @DONE
+*
+FREE0  DATA 0
+FREE1  DATA 0
+APAGE  DATA 0
+TYPE   DATA 0
+ER07    DATA 0
+ER06    DATA 0
+ER08    DATA 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 4: shared group reference count'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+EOP5   TEXT 'Op 5 failed (types >E0->E7 in use?), error '
+       BYTE 0
+M1     TEXT 'Shared type used ................. '
+       BYTE 0
+M2     TEXT 'Op 7 attach error (expect 0000) .. '
+       BYTE 0
+M3     TEXT 'Op 6 release error (expect 0000) . '
+       BYTE 0
+M4     TEXT 'Op 8 after op 6 (expect 0006) .... '
+       BYTE 0
+M5     TEXT 'Free pages at start .............. '
+       BYTE 0
+M6     TEXT 'Free pages at end (expect same) .. '
+       BYTE 0
+M7     TEXT 'The type and its page stay allocated until MDOS reboots.'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+*
+       END

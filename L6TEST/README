@@ -1,0 +1,71 @@
+L6TEST  Test programs for the L6 keyboard and video XOP fixes
+                                                       12.14.2026
+=================================================================
+
+Build from the MDOS folder (or run L6TEST\BUILD):
+  BIN\ASM L6TEST\TnS,L6TEST\TnO,,RCO
+  BIN\LINK L6TEST\TnL
+Run:  L6TEST\Tn
+
+Each program switches to the video modes it needs, then goes back
+to the mode it started in and prints one line per check:
+  <what was checked> got xxxx want yyyy      (<-- BAD if different)
+and RESULT: PASS (fixed behaviour) or RESULT: FAIL (bug present).
+Run each test on the old MDOS (expect FAIL) and the new one (PASS).
+Every test COPYs L6TEST\TCOMMON (printing, the check log, VDP
+reads/writes through the GetTables addresses).
+
+T1  ScrollWinDown (op 7) in 80 column text: nothing moved before.
+    Also checks the CPU copy of the screen with a scroll up after.
+    An old MDOS may scribble on the screen here.
+T2  Blink bits moved by ScrollWinUp/Down in 80 column text, for
+    windows of 1, 2, 3 and more blink bytes and inside one byte.
+T3  ScrollWinLeft/Right by the full width in text (one character
+    from outside was copied in) and in graphics 2 (the blank width
+    came from the rows; an old MDOS blanks most of VDP memory).
+T4  HBlockMove / LBlockMove fill of the area the block left, in
+    all four directions, apart, and with logic EOR (no double fill).
+    GenREF says source and destination must not overlap; overlap
+    now works too.
+T5  SetDisPage: cursor kept per page, page 40 refused, ScrollWin
+    Down/Left/Right on page 1 (used the page offset * 8), and
+    ChangeEdgeColor on page 1 (always painted page 0).
+T6  GCharColor in graphics 1 (wrong color entry) and in graphics 4
+    for a character with its top left pixel on; SetPixelColor
+    logic ops in graphics 2 (EOR, AND, NOT, T ops) and the bitmap
+    logic op register (R4h, was R6h).
+T7  Range checks: VRFR register, video mode, palette register,
+    sprite numbers, sprite count 0, SpriteMagnify 0; ColorSRCH EQ;
+    WriteCharString cursor in multicolor mode.
+    On an old MDOS the count 0 check runs 65536 times and leaves
+    VDP garbage (the test goes back to text mode at the end).
+T8  SpriteDistance (values over 32767, square root one short),
+    sprite moving down on a 212 line screen (jumped to the top),
+    color table address after VWTR register 10 then register 3.
+T9  TAB in WriteTTY inside a text window that starts at column 3.
+T10 Video opcode range: opcode >3B. An old MDOS may lock up, so
+    run T10 last and reboot if it hangs.
+T11 Keyboard, interactive (follow the prompts): Windows/Menu key,
+    CTRL+SCROLL LOCK and the scroll lock flag, mode 4 CTRL+M,
+    full key buffer (SHIFT stuck on), joystick R2 byte order.
+    The full buffer step holds SHIFT and X for about 10 seconds;
+    the wait is a fixed loop, so it may be shorter or longer.
+    Joystick: R2h is now Y and R2l is X, as GenREF Key says. A
+    program that relied on the old order (X high) must change.
+
+Not tested by a program (see the review document for why):
+ - Print screen only from the keyboard interrupt (needs a printer;
+   the XOP path is simply refused now).
+ - Alt+SysRq debounce (needs a printer).
+ - Mode 8 now polls the keyboard like the other modes.
+ - The bounded wait in the keyboard filter (needs a fault).
+ - VDCMD1/2 now leave the status register pointer at #0 and the
+   new VDCMD0 is called after the routines that read status
+   registers (no visible effect unless other code reads status).
+ - Keyboard mode 3 was left as it is; it matches the GenREF table
+   (the manual's text is what disagrees).
+
+Size: the L6 XOP block (XOPS-S, BLOCK >2000->8000) is estimated to
+end at >7FC4 after the fixes, 60 bytes free. RS232DEBUG (dead code,
+362 bytes) is still assembled; drop its COPY in XOPS-S if room is
+ever needed.

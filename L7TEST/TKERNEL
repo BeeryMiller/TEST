@@ -1,0 +1,316 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* TKERNEL  Helpers for L7 tests 7-11.               12.14.2026
+*          COPY "L7TEST\TKERNEL" after COPY "L7TEST\TCOMMON".
+*
+* L7 has no call that reports free nodes or a group's REFCNT, so
+* NODCNT, FFFREE and GRPRC map the L7 page (P_MEM = >05, see
+* HEAD\PAGENUMS) into window 1 with interrupts off, read L7's own
+* variables, then put window 1 back. MANAGE2 is the first module
+* of the P_MEM link block at >2000, so its variables (VARS in
+* L7\MANAGE2S) are at fixed addresses:
+*      >2010 FRECNT   >201E NODFRE   >2020 COMNOD   >2022 FREPAG
+* KMAP checks this first: >2002, >2006 and >200A must hold B @
+* (>0460) and FRECNT must equal the free page count from op 0.
+* Nothing is written to the L7 page.
+*
+* The calling program must not use >2000->3FFF itself.
+*
+* NODCNT R9 = free nodes (length of the NODFRE chain)
+* FFFREE R9 = entries for page >FF in the free page chain
+* GRPRC  R9 = REFCNT of shared type @KTYPE, >FFFF if not defined
+*             (all three return >FFFF if the L7 variables are
+*             not where they should be)
+* DECLR  make virtual page @LCUR a 1 page shared group, using the
+*        next type from @NXTTYP down to >60 that is not in use.
+*        The type goes in GTYP(@NGRP). R9 = 0 or the op 5 error.
+* RESRV  add 1 page groups at @LCUR, @LCUR+1, ... (3 nodes each)
+*        until @LCUR + free nodes <= @RLIM. R9 = 0 when done, else
+*        the error. @NFREE = free nodes at the end.
+*        Stops, R9 = 1, rather than leave fewer than @RMARG (8)
+*        free pages.
+* SINK   pad this task's list from @LCUR up to a high page P, FORK a
+*        child that copies every hole (so the child holds those
+*        nodes), then free P again. The child waits for GO at >4000
+*        (map a shared mailbox page there first) or about 100
+*        seconds, then exits. R9 = child page, >FFFF if FORK failed.
+*        @SNKP = P (0 = no padding).
+* FREGRP release every type in GTYP with op 6
+* WAITFR wait until op 0 free pages >= @WANT  (R9 = 0, or >FFFF
+*        on time-out, about 3 minutes)
+* WAITRC wait until GRPRC = @WANT  (R9 = 0, or >FFFF after about
+*        3 minutes)
+*
+* Registers R0-R3, R6, R7, R9 and R11 are used here.
+*********************************************************************
+KMAP   MOV  R11,@KRT1
+       BL   @FREECT           R9 = free pages from op 0
+       LIMI 0
+       MOVB @>F111,@KSAVW1
+       MOVB @KPMEM,@>F111     L7 page into window 1
+       CLR  R0
+       C    @>2002,@KBINS
+       JNE  KMAP9
+       C    @>2006,@KBINS
+       JNE  KMAP9
+       C    @>200A,@KBINS
+       JNE  KMAP9
+       C    @>2010,R9         FRECNT = op 0 count?
+       JEQ  KMAP8
+KMAP9  SETO R0
+KMAP8  MOV  @KRT1,R11
+       MOV  R0,R0             EQ = L7 variables found
+       RT
+*
+KUNMAP MOVB @KSAVW1,@>F111
+       LIMI 2                 MDOS task default (UST >0002)
+       RT
+*
+* KPTR: is R1 a node address inside the L7 page? EQ = yes
+*
+KPTR   CLR  R6
+       INC  R7                guard against a looped chain
+       CI   R7,600
+       JH   KPTR9
+       CI   R1,>2000
+       JL   KPTR9
+       CI   R1,>3FFC
+       JLE  KPTR8
+KPTR9  SETO R6
+KPTR8  MOV  R6,R6
+       RT
+*
+NODCNT MOV  R11,@KRT2
+       BL   @KMAP
+       JNE  KBAD
+       CLR  R9
+       CLR  R7
+       MOV  @>201E,R1         NODFRE
+NODL1  JEQ  KDONE
+       BL   @KPTR
+       JNE  KBAD
+       INC  R9
+       MOV  *R1,R1
+       JMP  NODL1
+*
+FFFREE MOV  R11,@KRT2
+       BL   @KMAP
+       JNE  KBAD
+       CLR  R9
+       CLR  R7
+       MOV  @>2022,R1         FREPAG
+FFL1   JEQ  KDONE
+       BL   @KPTR
+       JNE  KBAD
+       CB   @3(R1),@KHFF      MEMPAG = >FF?
+       JNE  FFL2
+       INC  R9
+FFL2   MOV  *R1,R1
+       JMP  FFL1
+*
+GRPRC  MOV  R11,@KRT2
+       BL   @KMAP
+       JNE  KBAD
+       CLR  R7
+       MOV  @KTYPE,R2
+       SWPB R2                type in the high byte
+       MOV  @>2020,R1         COMNOD, first group header
+GRL1   JEQ  KBAD              end of list: type not defined
+       BL   @KPTR
+       JNE  KBAD
+       MOV  R1,R3             header
+       MOV  @2(R3),R1         REFCNT node
+       BL   @KPTR
+       JNE  KBAD
+       MOV  *R1,R1            first page node
+       BL   @KPTR
+       JNE  KBAD
+       CB   @2(R1),R2         MEMTYP = our type?
+       JEQ  GRL2
+       MOV  *R3,R1            next header
+       JMP  GRL1
+GRL2   MOV  @2(R3),R1         REFCNT node again (R0 can't index)
+       MOV  @2(R1),R9         REFCNT
+       JMP  KDONE
+*
+KBAD   SETO R9
+KDONE  BL   @KUNMAP
+       MOV  @KRT2,R11
+       RT
+*
+DECLR  LI   R0,5
+       LI   R1,1
+       MOV  @LCUR,R2
+       MOV  @NXTTYP,R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  DCL2
+       CI   R0,5              type already in use?
+       JNE  DCL9
+       DEC  @NXTTYP
+       MOV  @NXTTYP,R0
+       CI   R0,>0060
+       JHE  DECLR
+       JMP  DCL9              R9 = 5, no types left
+DCL2   MOV  @NGRP,R1
+       SLA  R1,1
+       MOV  @NXTTYP,@GTYP(R1)
+       INC  @NGRP
+       DEC  @NXTTYP
+DCL9   RT
+*
+RESRV  MOV  R11,@KRT3
+RSV1   BL   @NODCNT
+       MOV  R9,@NFREE
+       CI   R9,>FFFF
+       JEQ  RSVX
+       MOV  @LCUR,R0
+       A    R9,R0
+       C    R0,@RLIM
+       JLE  RSVOK             few enough nodes left
+       BL   @FREECT           keep RMARG pages free for MDOS
+       C    R9,@RMARG
+       JHE  RSV2
+       LI   R9,1              not enough pages: give up
+       JMP  RSVX
+RSV2   LI   R0,1              one more page at LCUR
+       LI   R1,1
+       MOV  @LCUR,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JNE  RSVX
+       BL   @DECLR            make it a group (holds 3 nodes)
+       INC  @LCUR
+       MOV  R9,R9
+       JNE  RSVX
+       JMP  RSV1
+RSVOK  CLR  R9
+RSVX   MOV  @KRT3,R11
+       RT
+*
+SINK   MOV  R11,@KRT3
+       CLR  @SNKP
+       BL   @NODCNT           P = LCUR + (free - 16) / 2, at most 255
+       AI   R9,-16
+       JLT  SNK2              too few nodes, no padding
+       SRL  R9,1
+       A    @LCUR,R9
+       CI   R9,255
+       JLE  SNK1
+       LI   R9,255
+SNK1   C    R9,@LCUR
+       JLE  SNK2
+       MOV  R9,@SNKP
+       LI   R0,1              one page at P, holes below it
+       LI   R1,1
+       MOV  @SNKP,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R0
+       JEQ  SNK2
+       CLR  @SNKP             padding failed, go on without it
+SNK2   LI   R7,400            child time-out
+       LI   R0,10             FORK
+       XOP  @NINE,0
+       JMP  SNK4              the parent continues here
+SNKC   C    @>4000,@GOVAL     the child starts here: wait for GO
+       JEQ  SNKCX
+       DEC  R0
+       JNE  SNKC
+       DEC  R7                or give up after about 100 seconds
+       JNE  SNKC
+SNKCX  BLWP @0                and exit
+SNK4   MOV  R0,R9             child page, or >FFFF
+       MOV  @SNKP,R2
+       JEQ  SNK5
+       LI   R0,2              free P, TRIM frees the holes again
+       LI   R1,1
+       XOP  @MEMX,0
+SNK5   MOV  @KRT3,R11
+       RT
+*
+FREGRP CLR  R2
+FRG1   C    R2,@NGRP
+       JHE  FRG9
+       MOV  R2,R3
+       SLA  R3,1
+       LI   R0,6
+       MOV  @GTYP(R3),R1
+       XOP  @MEMX,0
+       INC  R2
+       JMP  FRG1
+FRG9   CLR  @NGRP
+       RT
+*
+WAITFR MOV  R11,@KRT4
+       LI   R0,2000
+       MOV  R0,@KWCNT
+WTF1   BL   @FREECT
+       C    R9,@WANT
+       JHE  WTOK
+       BL   @KDELAY
+       DEC  @KWCNT
+       JNE  WTF1
+       JMP  WTBAD
+*
+WAITRC MOV  R11,@KRT4
+       LI   R0,1000
+       MOV  R0,@KWCNT
+WTR1   BL   @GRPRC
+       C    R9,@WANT
+       JEQ  WTOK
+       BL   @KDELAY
+       DEC  @KWCNT
+       JNE  WTR1
+WTBAD  SETO R9
+       JMP  WTRT
+WTOK   CLR  R9
+WTRT   MOV  @KRT4,R11
+       RT
+*
+KDELAY CLR  R0                about 0.1 second, other tasks run
+KDLY1  DEC  R0
+       JNE  KDLY1
+       RT
+*
+KRT1   DATA 0
+KRT2   DATA 0
+KRT3   DATA 0
+KRT4   DATA 0
+KWCNT  DATA 0
+KBINS  DATA >0460             B @
+KTYPE  DATA 0
+WANT   DATA 0
+LCUR   DATA 0
+RLIM   DATA 0
+NFREE  DATA 0
+NXTTYP DATA >00DF
+NGRP   DATA 0
+RMARG  DATA 8
+SNKP   DATA 0
+NINE   DATA 9
+GOVAL  DATA >474F             'GO'
+KSAVW1 BYTE 0
+KPMEM  BYTE >05               P_MEM
+KHFF   BYTE >FF
+       EVEN
+KNOTF  BYTE >0D,>0A
+       TEXT 'RESULT: NOT RUN, L7 variables not found at >2000 in'
+       BYTE >0D,>0A
+       TEXT 'page >05. This test needs the 12.2026 MDOS link layout.'
+       BYTE >0D,>0A,0
+NOTRM  BYTE >0D,>0A
+       TEXT 'RESULT: NOT REACHABLE, the node table could not be'
+       BYTE >0D,>0A
+       TEXT 'brought to the needed level from one task (too few'
+       BYTE >0D,>0A
+       TEXT 'free pages or shared types). Nothing was tested.'
+       BYTE >0D,>0A,0
+INCM   BYTE >0D,>0A
+       TEXT 'RESULT: INCOMPLETE, FORK failed or the child task did'
+       BYTE >0D,>0A
+       TEXT 'not finish in time. Nothing was tested.'
+       BYTE >0D,>0A,0
+       EVEN
+GTYP   BSS  256               shared types made by DECLR

@@ -1,0 +1,222 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T1S  L7 test 1: opcode 7 (use shared memory) at a start page past
+*      the end of the task's page list.          12.13.2026
+*
+* Bug: OP7J1 in MANAGE2T took padding nodes from NODFRE but never
+*      linked them into the task's list. Op 7 returned 0, yet the
+*      shared page sat on a detached chain: op 3 could not map it,
+*      op 4 did not list it, and op 6 could not release it.
+*
+* Steps: allocate page A (first unused virtual page), write a marker,
+*        declare it shared (op 5), attach the group at A+5 (op 7,
+*        needs 4 padding nodes), map A+5 (op 3), read the marker,
+*        release the group (op 6), check the type is gone (op 8).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T1S,L7TEST\T1O,,RCO
+*        BIN\LINK L7TEST\T1L
+*********************************************************************
+WS     EQU  >F000
+*
+T1     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @FREECT
+       MOV  R9,@FREE0
+       BL   @GETLST
+       MOV  R9,@APAGE         first unused virtual page
+*
+* allocate one page at A, map it at >6000, write the marker
+*
+       LI   R0,1
+       LI   R1,1
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T1A
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+*
+T1A    LI   R0,3
+       MOV  @APAGE,R1
+       LI   R2,3              window 3 = >6000
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T1B
+       BL   @PRVAL
+       DATA EOP3
+       B    @DONE
+*
+T1B    LI   R1,MARK
+       LI   R2,>6000
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+*
+* declare page A as a shared group, try types >E7 down to >E0
+* (a type left over from an earlier run on a buggy OS gives error 5)
+*
+       LI   R4,>00E7
+T1C    LI   R0,5
+       LI   R1,1
+       MOV  @APAGE,R2
+       MOV  R4,R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T1D
+       CI   R0,5
+       JNE  T1E
+       DEC  R4
+       CI   R4,>00E0
+       JHE  T1C
+T1E    BL   @PRVAL
+       DATA EOP5
+       B    @DONE
+*
+T1D    MOV  R4,@TYPE
+*
+* attach the group at A+5, past the end of the list
+*
+       MOV  @APAGE,R5
+       AI   R5,5
+       MOV  R5,@GPAGE
+       LI   R0,7
+       MOV  @TYPE,R1
+       MOV  @GPAGE,R2
+       XOP  @MEMX,0
+       MOV  R0,@ER07
+*
+* map A+5 at >6000 and look for the marker
+*
+       CLR  @MATCH
+       LI   R0,3
+       MOV  @GPAGE,R1
+       LI   R2,3
+       XOP  @MEMX,0
+       MOV  R0,@ER03
+       JNE  T1F
+       LI   R1,MARK
+       LI   R2,>6000
+       C    *R1+,*R2+
+       JNE  T1F
+       C    *R1+,*R2+
+       JNE  T1F
+       C    *R1+,*R2+
+       JNE  T1F
+       C    *R1+,*R2+
+       JNE  T1F
+       SETO @MATCH
+*
+T1F    BL   @GETLST
+       MOV  R9,@LEN1
+*
+* release the group, then ask for its size: error 6 means it is gone
+*
+       LI   R0,6
+       MOV  @TYPE,R1
+       XOP  @MEMX,0
+       LI   R0,8
+       MOV  @TYPE,R1
+       XOP  @MEMX,0
+       MOV  R0,@ER08
+       BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @TYPE,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @ER07,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @ER03,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @MATCH,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @GPAGE,R9
+       INC  R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @LEN1,R9
+       BL   @PRVAL
+       DATA M6
+       MOV  @ER08,R9
+       BL   @PRVAL
+       DATA M7
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M8
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M9
+*
+       MOV  @MATCH,R0
+       JEQ  T1BAD
+       C    @LEN1,R5          R5 = A+5, list must reach it
+       JLE  T1BAD
+       MOV  @ER08,R0
+       CI   R0,6
+       JNE  T1BAD
+       C    @FREE0,@FREE1
+       JNE  T1BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T1BAD  BL   @PRINT
+       DATA FAILM
+       BL   @PRINT
+       DATA M10
+       B    @DONE
+*
+FREE0  DATA 0
+FREE1  DATA 0
+APAGE  DATA 0
+GPAGE  DATA 0
+TYPE   DATA 0
+ER07    DATA 0
+ER03    DATA 0
+ER08    DATA 0
+MATCH  DATA 0
+LEN1   DATA 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 1: op 7 past the end of the page list'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+EOP3   TEXT 'Op 3 failed, error '
+       BYTE 0
+EOP5   TEXT 'Op 5 failed (types >E0->E7 in use?), error '
+       BYTE 0
+M1     TEXT 'Shared type used ................ '
+       BYTE 0
+M2     TEXT 'Op 7 error (expect 0000) ........ '
+       BYTE 0
+M3     TEXT 'Op 3 map of A+5 (expect 0000) ... '
+       BYTE 0
+M4     TEXT 'Marker seen at A+5 (expect FFFF)  '
+       BYTE 0
+M5     TEXT 'List length needed .............. '
+       BYTE 0
+M6     TEXT 'List length after op 7 .......... '
+       BYTE 0
+M7     TEXT 'Op 8 after op 6 (expect 0006) ... '
+       BYTE 0
+M8     TEXT 'Free pages at start ............. '
+       BYTE 0
+M9     TEXT 'Free pages at end (expect same) . '
+       BYTE 0
+M10    TEXT 'The shared type stays defined until MDOS is rebooted.'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+*
+       END

@@ -1,0 +1,18 @@
+* MBUFS
+* 11.24.2023 Updated COPY for relative folder access
+*
+       DEF  NODES,NODEND
+*
+       COPY "L7\MEMPTRS"
+*
+* uninitialized storage...can be used for overlays in system/sys image
+*
+       RORG 0
+*
+; C- NODES  BSS  480*NODLEN   real trouble if all of these nodes get used
+NODES  BSS  464*NODLEN   ;C+ 12.14.2026 was 480; frees 64 bytes of P_MEM
+;C+ 256 pages max use 256 nodes; the rest cover holes, shared groups
+NODEND EQU  $            right after end of node list
+*
+       END
+*

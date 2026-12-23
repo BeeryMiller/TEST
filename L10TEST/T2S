@@ -1,0 +1,84 @@
+*********************************************************************
+* T2S  L10 test 2: PWR (math op 5) signs and 0 to a negative power.
+*                                                    12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Bug 1: PWR$$1 in TRINSIC1 (integer exponent beyond +-32767) tested
+*      the sign of the exponent where it meant the base, and the
+*      odd/even lookup read the wrong byte for negative exponents.
+*      A negative base with an odd exponent gave a positive result.
+* Bug 2: 0 ^ negative called OVEXP with EXP and SIGN left over from
+*      the call before. After an underflow (set up here with
+*      1E-100 * 1E-100) it returned 0 with no error instead of
+*      +9.99E127 with error 1.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L10TEST\T2S,L10TEST\T2O,,RCO
+*        BIN\LINK L10TEST\T2L
+*********************************************************************
+WS     EQU  >F000
+*
+T2     LWPI WS
+       BL   @START
+       DATA TITLE
+       BL   @FTAB
+       DATA TAB1
+       MOV  @LASTER,R9        error code of 0 ^ -1
+       LI   R10,1
+       BL   @CHK
+       DATA L8
+       B    @REPORT
+*
+* op, R2 (exponent), R3 (base), want, words, label
+*
+TAB1   DATA 5,X50001,XM1P,W1,2,L1
+       DATA 5,XM5001,X1P,W2,2,L2
+       DATA 5,XM5001,XM1P,W3,2,L3
+       DATA 5,X50000,XM1P,W4,2,L4
+       DATA 5,X3,XM2,W5,4,L5
+       DATA 3,X1EM10,X1EM10,W6,1,L6
+       DATA 5,XM1,XZERO,W7,4,L7
+       DATA >FFFF
+*
+X50001 DATA >4205,>0001,0,0   50001
+XM5001 DATA >BDFB,>0001,0,0   -50001
+X50000 DATA >4205,0,0,0       50000
+XM1P   DATA >BFFF,>0000,>0A00,0  -1.00001
+X1P    DATA >4001,>0000,>0A00,0  1.00001
+X3     DATA >4003,0,0,0       3
+XM2    DATA >BFFE,0,0,0       -2
+XM1    DATA >BFFF,0,0,0       -1
+XZERO  DATA 0,0,0,0           0
+X1EM10 DATA >0E01,0,0,0       1E-100
+W1     DATA >BFFF,>4057       -1.6487
+W2     DATA >3F3C,>411A       0.606526
+W3     DATA >C0C4,>411A       -0.606526
+W4     DATA >4001,>4057       1.6487
+W5     DATA >BFF8,0,0,0       -8
+W6     DATA 0                 0 (underflow)
+W7     DATA >7F63,>6363,>6363,>6363  9.99E127
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L10 test 2: PWR signs, 0 ^ -1'
+       BYTE >0D,>0A,0
+L1     TEXT '(-1.00001)^50001 = -1.6487    '
+       BYTE 0
+L2     TEXT '(1.00001)^-50001=0.6065 (ok) '
+       BYTE 0
+L3     TEXT '(-1.00001)^-50001 = -0.6065   '
+       BYTE 0
+L4     TEXT '(-1.00001)^50000 = 1.6487 (ok)'
+       BYTE 0
+L5     TEXT '(-2)^3 = -8 (was ok)          '
+       BYTE 0
+L6     TEXT 'Setup: 1E-100*1E-100 = 0      '
+       BYTE 0
+L7     TEXT '0^-1 = 9.99E127               '
+       BYTE 0
+L8     TEXT '0^-1 error code 1             '
+       BYTE 0
+       EVEN
+*
+       COPY "L10TEST\TCOMMON"
+*
+       END

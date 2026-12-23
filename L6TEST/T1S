@@ -1,0 +1,179 @@
+*********************************************************************
+* T1S  L6 test 1: ScrollWinDown (video op 7) in 80 column text.
+*                                                    12.14.2026
+*
+* Bug: X907M0 in VX07S set up the blink masks and then jumped
+*      straight to the screen refresh, with R5/R6 never loaded.
+*      Nothing in the window moved or was blanked, and the refresh
+*      wrote from stale registers (it can scribble on VDP memory).
+*
+* Steps: mode 1, rows 0-23 filled with 'A'-'X' (one letter a row),
+*        scroll part windows down and check the screen image, then
+*        scroll the whole screen up by 1 to check that the CPU copy
+*        of the screen (used by every scroll) was updated too.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T1S,L6TEST\T1O,,RCO
+*        BIN\LINK L6TEST\T1L
+*********************************************************************
+WS     EQU  >F000
+*
+T1     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R1,1              80 column text
+       BL   @SETMOD
+*
+* fill the screen: row r = 80 x ('A'+r)
+*
+       CLR  R12               row
+T1A    MOV  R12,R0
+       AI   R0,>41
+       SWPB R0
+       LI   R1,LINE
+       LI   R2,80
+T1B    MOVB R0,*R1+
+       DEC  R2
+       JNE  T1B
+       MOV  R12,R1
+       CLR  R2
+       LI   R3,LINE
+       LI   R4,80
+       BL   @PUTSTR
+       INC  R12
+       CI   R12,24
+       JL   T1A
+*
+* down 2 lines: rows 3-10, columns 20-39, blank '.'
+*
+       LI   R1,2
+       LI   R2,3
+       LI   R3,20
+       LI   R4,10
+       LI   R5,39
+       BL   @DOWN
+       BL   @CHTAB
+       DATA TAB1
+*
+* 0 lines = the whole window: rows 12-14, columns 0-9
+*
+       CLR  R1
+       LI   R2,12
+       CLR  R3
+       LI   R4,14
+       LI   R5,9
+       BL   @DOWN
+*
+* more lines than the window has: rows 16-18, columns 60-79, 5 lines
+*
+       LI   R1,5
+       LI   R2,16
+       LI   R3,60
+       LI   R4,18
+       LI   R5,79
+       BL   @DOWN
+       BL   @CHTAB
+       DATA TAB2
+*
+* whole screen up 1 line (op 6), blank ' ': uses the CPU screen copy
+*
+       LI   R0,6
+       LI   R1,1
+       CLR  R2
+       CLR  R3
+       LI   R4,23
+       LI   R5,79
+       LI   R6,>20
+       CLR  R7
+       XOP  @VIDEO,0
+       BL   @CHTAB
+       DATA TAB3
+       B    @REPORT
+*
+DOWN   LI   R0,7              op 7, ScrollWinDown
+       LI   R6,>2E            '.'
+       CLR  R7
+       XOP  @VIDEO,0
+       RT
+*
+* row, column, wanted character, label
+*
+TAB1   DATA 5,20,>44,L1
+       DATA 10,39,>49,L2
+       DATA 3,20,>2E,L3
+       DATA 4,39,>2E,L4
+       DATA 3,19,>44,L5
+       DATA 3,40,>44,L6
+       DATA 11,30,>4C,L7
+       DATA 2,30,>43,L8
+       DATA >FFFF
+TAB2   DATA 12,0,>2E,L9
+       DATA 14,9,>2E,L10
+       DATA 12,10,>4D,L11
+       DATA 15,0,>50,L12
+       DATA 16,60,>2E,L13
+       DATA 18,79,>2E,L14
+       DATA 16,59,>51,L15
+       DATA 19,79,>54,L16
+       DATA >FFFF
+TAB3   DATA 4,20,>44,L17
+       DATA 2,20,>2E,L18
+       DATA 9,39,>49,L19
+       DATA 15,60,>2E,L20
+       DATA 22,0,>58,L21
+       DATA 23,0,>20,L22
+       DATA >FFFF
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 1: ScrollWinDown (op 7) in text mode'
+       BYTE >0D,>0A,0
+L1     TEXT 'Down 2: row 5 col 20 = row 3 (D)    '
+       BYTE 0
+L2     TEXT 'Down 2: row 10 col 39 = row 8 (I)   '
+       BYTE 0
+L3     TEXT 'Down 2: row 3 col 20 blanked (.)    '
+       BYTE 0
+L4     TEXT 'Down 2: row 4 col 39 blanked (.)    '
+       BYTE 0
+L5     TEXT 'Down 2: row 3 col 19 outside (D)    '
+       BYTE 0
+L6     TEXT 'Down 2: row 3 col 40 outside (D)    '
+       BYTE 0
+L7     TEXT 'Down 2: row 11 below window (L)     '
+       BYTE 0
+L8     TEXT 'Down 2: row 2 above window (C)      '
+       BYTE 0
+L9     TEXT 'Down 0: row 12 col 0 blanked (.)    '
+       BYTE 0
+L10    TEXT 'Down 0: row 14 col 9 blanked (.)    '
+       BYTE 0
+L11    TEXT 'Down 0: row 12 col 10 outside (M)   '
+       BYTE 0
+L12    TEXT 'Down 0: row 15 below window (P)     '
+       BYTE 0
+L13    TEXT 'Down 5 of 3: row 16 col 60 (.)      '
+       BYTE 0
+L14    TEXT 'Down 5 of 3: row 18 col 79 (.)      '
+       BYTE 0
+L15    TEXT 'Down 5 of 3: row 16 col 59 (Q)      '
+       BYTE 0
+L16    TEXT 'Down 5 of 3: row 19 col 79 (T)      '
+       BYTE 0
+L17    TEXT 'Then up 1: row 4 col 20 (D)         '
+       BYTE 0
+L18    TEXT 'Then up 1: row 2 col 20 (.)         '
+       BYTE 0
+L19    TEXT 'Then up 1: row 9 col 39 (I)         '
+       BYTE 0
+L20    TEXT 'Then up 1: row 15 col 60 (.)        '
+       BYTE 0
+L21    TEXT 'Then up 1: row 22 col 0 (X)         '
+       BYTE 0
+L22    TEXT 'Then up 1: row 23 col 0 blank       '
+       BYTE 0
+       EVEN
+LINE   BSS  80
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

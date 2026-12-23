@@ -1,0 +1,212 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T2S  L7 test 2: opcode 4 (get memory list) with array size 0.
+*                                                12.13.2026
+*
+* Bug: MEMOP4 jumped to OP4ER8 before saving the mapper in R9/R10,
+*      then MEM4RT wrote whatever R9/R10 held from the previous call
+*      into MAPPER+4..+7. MAPPER+4 is the task header (>8000) during
+*      an XOP, and the OS return path (OSOUT) reloads the task's
+*      windows 2-7 from TSKMAP in that header. A wrong page there
+*      usually crashes the system.
+*
+* To show the bug without a crash, this test builds a copy of its
+* own header page with one change: window 6 in the copy's TSKMAP
+* points to a page holding a marker. Op 1 is then called with
+* R2 = (copy page, window 5 page) and R3 = current windows 6 and 7,
+* which leaves those values in the library's R9 and R10. Op 4 with
+* size 0 follows. A buggy MDOS maps the copy at >8000, so OSOUT
+* loads window 6 from it and the marker appears at >C000. A fixed
+* MDOS leaves window 6 alone.
+*
+* WARNING: run this on a test system or emulator first. If the
+*          header layout differs from HEAD\OSTASK, a buggy MDOS
+*          can still crash.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T2S,L7TEST\T2O,,RCO
+*        BIN\LINK L7TEST\T2L
+*********************************************************************
+       COPY "HEAD\OSTASK"     header layout (DORG only, no code)
+       RORG
+*
+WS     EQU  >F000
+FAKEW6 EQU  TSKMAP+6->2000    window 6 byte of the copy at >6000
+*
+T2     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @GETLST
+       MOV  R9,@BPAGE         first unused virtual page
+*
+* allocate two pages: B = header copy, B+1 = marker page
+*
+       LI   R0,1
+       LI   R1,2
+       MOV  @BPAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T2A
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+T2E3   BL   @PRVAL
+       DATA EOP3
+       B    @DONE
+*
+T2A    BL   @GETLST           physical pages of B and B+1
+       MOV  @BPAGE,R5
+       MOVB @PGLIST(R5),@FAKEPG
+       MOVB @PGLIST+1(R5),@MARKPG
+*
+* map B at >6000 and copy the header page (window 0) into it
+*
+       LI   R0,3
+       MOV  @BPAGE,R1
+       LI   R2,3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JNE  T2E3
+       CLR  R1
+       LI   R2,>6000
+T2B    MOV  *R1+,*R2+
+       CI   R1,>2000
+       JL   T2B
+       MOVB @MARKPG,@FAKEW6   copy's window 6 -> marker page
+*
+* map B+1 at >6000 and write the marker into it
+*
+       LI   R0,3
+       MOV  @BPAGE,R1
+       INC  R1
+       LI   R2,3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JNE  T2E3
+       LI   R1,MARK
+       LI   R2,>6000
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+*
+* note the current mapper (windows 4-7) and window 6 page
+*
+       MOV  @>F114,@MAPW4
+       MOV  @>F116,@MAPW6
+       MOVB @>F116,@OLDW6+1
+*
+* op 1 leaves R2 in the library's R9 and R3 in its R10.
+* R2 = (copy page, window 5 page). A buggy MDOS pads the list
+* until it runs out of nodes and returns error 8; a fixed MDOS
+* returns error 1 at once.
+*
+       LI   R0,1
+       LI   R1,1
+       MOV  @MAPW4,R2
+       MOVB @FAKEPG,R2
+       MOV  R2,@REQPG
+       MOV  @MAPW6,R3
+       XOP  @MEMX,0
+       MOV  R0,@ER01
+*
+* the call under test: op 4 with array size 0
+*
+       LI   R0,4
+       LI   R1,PGLIST
+       CLR  R2
+       XOP  @MEMX,0
+       MOV  R0,@ER04
+*
+* did window 6 change to the marker page?
+*
+       MOVB @>F116,@NEWW6+1
+       CLR  @MATCH
+       LI   R1,MARK
+       LI   R2,>C000
+       C    *R1+,*R2+
+       JNE  T2C
+       C    *R1+,*R2+
+       JNE  T2C
+       C    *R1+,*R2+
+       JNE  T2C
+       C    *R1+,*R2+
+       JNE  T2C
+       SETO @MATCH
+*
+* clean up: if op 1 allocated a page (small R2), free it, then
+* free B and B+1 (op 2 also unmaps them)
+*
+T2C    MOV  @ER01,R0
+       JNE  T2D
+       LI   R0,2
+       LI   R1,1
+       MOV  @REQPG,R2
+       XOP  @MEMX,0
+T2D    LI   R0,2
+       LI   R1,2
+       MOV  @BPAGE,R2
+       XOP  @MEMX,0
+*
+* report
+*
+       MOV  @ER01,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @ER04,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @OLDW6,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @NEWW6,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @MATCH,R9
+       BL   @PRVAL
+       DATA M5
+*
+       MOV  @MATCH,R0
+       JNE  T2BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T2BAD  BL   @PRINT
+       DATA FAILM
+       B    @DONE
+*
+BPAGE  DATA 0
+MAPW4  DATA 0
+MAPW6  DATA 0
+OLDW6  DATA 0
+NEWW6  DATA 0
+REQPG  DATA 0
+ER01    DATA 0
+ER04    DATA 0
+MATCH  DATA 0
+FAKEPG BYTE 0
+MARKPG BYTE 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 2: op 4 with array size 0'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+EOP3   TEXT 'Op 3 failed, error '
+       BYTE 0
+M1     TEXT 'Op 1 setup call error (8=buggy, 1=fixed) '
+       BYTE 0
+M2     TEXT 'Op 4 size 0 error (expect 0008) ......... '
+       BYTE 0
+M3     TEXT 'Window 6 page before .................... '
+       BYTE 0
+M4     TEXT 'Window 6 page after (expect same) ....... '
+       BYTE 0
+M5     TEXT 'Marker seen at >C000 (expect 0000) ...... '
+       BYTE 0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+*
+       END

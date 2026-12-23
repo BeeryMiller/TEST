@@ -1,0 +1,120 @@
+*********************************************************************
+* T5S  L10 test 5: CNS, convert float to string (math op >12),
+*      fixed format with a field size of 0.         12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Bug: with fixed format (R3 nonzero) and R4 + R5 = 0 (or less), the
+*      row of '*' CNS writes ended with a >FF byte instead of 0.
+*      The length scan then ran on into the workspace and copied
+*      about 20 junk bytes into the caller's buffer. Now it is an
+*      error (R0 = >FFFF) with length 0, like a field over 14.
+*
+* Note: CNS returns the string length in R2 and does not put a 0
+*      after the string.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L10TEST\T5S,L10TEST\T5O,,RCO
+*        BIN\LINK L10TEST\T5L
+*********************************************************************
+WS     EQU  >F000
+*
+T5     LWPI WS
+       BL   @START
+       DATA TITLE
+       BL   @FILL
+       LI   R0,>12            op >12, CNS
+       LI   R1,BUF
+       LI   R2,X15
+       LI   R3,1              fixed format
+       CLR  R4                0 places left of the point
+       CLR  R5                0 places right of the point
+       XOP  @MATH,0
+       MOV  R2,@LEN
+       MOV  R0,R9
+       SETO R10
+       BL   @CHK
+       DATA L1
+       MOV  @LEN,R9
+       CLR  R10
+       BL   @CHK
+       DATA L2
+       BL   @COUNT
+       CLR  R10
+       BL   @CHK
+       DATA L3
+*
+* free format 1.5 still works: " 1.5", length 4
+*
+       BL   @FILL
+       LI   R0,>12
+       LI   R1,BUF
+       LI   R2,X15
+       CLR  R3                free format
+       XOP  @MATH,0
+       MOV  R2,@LEN
+       MOV  R0,R9
+       CLR  R10
+       BL   @CHK
+       DATA L4
+       MOV  @LEN,R9
+       LI   R10,4
+       BL   @CHK
+       DATA L5
+       MOV  @BUF,R9
+       LI   R10,>2031         ' 1'
+       BL   @CHK
+       DATA L6
+       MOV  @BUF+2,R9
+       LI   R10,>2E35         '.5'
+       BL   @CHK
+       DATA L7
+       B    @REPORT
+*
+* fill BUF with >AA
+*
+FILL   LI   R1,BUF
+       LI   R2,>AAAA
+FILL1  MOV  R2,*R1+
+       CI   R1,BUFEND
+       JL   FILL1
+       RT
+*
+* R9 = number of bytes in BUF that are no longer >AA
+*
+COUNT  LI   R1,BUF
+       CLR  R9
+       LI   R2,>AA00
+COUNT1 CB   *R1+,R2
+       JEQ  COUNT2
+       INC  R9
+COUNT2 CI   R1,BUFEND
+       JL   COUNT1
+       RT
+*
+X15    DATA >4001,>3200,0,0   1.5
+LEN    DATA 0
+BUF    BSS  48
+BUFEND
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L10 test 5: CNS fixed format, field 0'
+       BYTE >0D,>0A,0
+L1     TEXT 'Field 0: error >FFFF         '
+       BYTE 0
+L2     TEXT 'Field 0: length 0            '
+       BYTE 0
+L3     TEXT 'Field 0: bytes written       '
+       BYTE 0
+L4     TEXT 'Free 1.5: error 0 (was ok)   '
+       BYTE 0
+L5     TEXT 'Free 1.5: length 4 (was ok)  '
+       BYTE 0
+L6     TEXT 'Free 1.5: chars 1-2 " 1"     '
+       BYTE 0
+L7     TEXT 'Free 1.5: chars 3-4 ".5"     '
+       BYTE 0
+       EVEN
+*
+       COPY "L10TEST\TCOMMON"
+*
+       END

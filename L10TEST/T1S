@@ -1,0 +1,72 @@
+*********************************************************************
+* T1S  L10 test 1: LOG (math op 7) of very big and very small
+*      numbers, and a power that goes through LOG.   12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Bug: LOG$$9 in TRINSIC1 built the decimal exponent n (|n| >= 100)
+*      as >41,n-100,n-100 instead of >41,01,n-100 (MOVB moves one
+*      byte; the hundreds digit was never set). LOG was wrong for
+*      x >= 1E99 and x < 1E-100 (right only for 1E100 to 1E101),
+*      and so was PWR when it takes the log route.
+*
+* Results are checked to 4 decimal digits after the first
+* (exponent word and the next word of the float).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L10TEST\T1S,L10TEST\T1O,,RCO
+*        BIN\LINK L10TEST\T1L
+*********************************************************************
+WS     EQU  >F000
+*
+T1     LWPI WS
+       BL   @START
+       DATA TITLE
+       BL   @FTAB
+       DATA TAB1
+       B    @REPORT
+*
+* op, R2 (Float1), R3 (Float2), want, words, label
+* PWR: R1 = Float2 ^ Float1, so R2 = exponent, R3 = base
+*
+TAB1   DATA 7,X1E105,0,W1,2,L1
+       DATA 7,X5E99,0,W2,2,L2
+       DATA 7,X1EM10,0,W3,2,L3
+       DATA 5,XHALF,X2E110,W4,2,L4
+       DATA 7,X1E100,0,W5,2,L5
+       DATA 7,X10,0,W6,2,L6
+       DATA >FFFF
+*
+X1E105 DATA >740A,0,0,0       1E105
+X5E99  DATA >7132,0,0,0       5E99
+X1EM10 DATA >0901,0,0,0       1E-110
+X2E110 DATA >7702,0,0,0       2E110
+XHALF  DATA >3F32,0,0,0       0.5
+X1E100 DATA >7201,0,0,0       1E100
+X10    DATA >400A,0,0,0       10
+W1     DATA >4102,>294D       241.7714
+W2     DATA >4102,>1D38       229.5653
+W3     DATA >BEFE,>351C       -253.2843
+W4     DATA >5B0E,>0E15       1.414213E55
+W5     DATA >4102,>1E19       230.2585
+W6     DATA >4002,>1E19       2.302585
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L10 test 1: LOG of big and small numbers'
+       BYTE >0D,>0A,0
+L1     TEXT 'LOG(1E105) = 241.77         '
+       BYTE 0
+L2     TEXT 'LOG(5E99) = 229.56          '
+       BYTE 0
+L3     TEXT 'LOG(1E-110) = -253.28       '
+       BYTE 0
+L4     TEXT '(2E110)^0.5 = 1.4142E55     '
+       BYTE 0
+L5     TEXT 'LOG(1E100) = 230.25 (was ok)'
+       BYTE 0
+L6     TEXT 'LOG(10) = 2.3025 (was ok)   '
+       BYTE 0
+       EVEN
+*
+       COPY "L10TEST\TCOMMON"
+*
+       END

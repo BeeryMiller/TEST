@@ -1,0 +1,254 @@
+*********************************************************************
+* T7S  L6 test 7: range checks and small video fixes.  12.14.2026
+*
+* Bugs: no range check on: VRFR register (op >36), SetVideoMode mode
+*       (op 0, 0-10), SetColPalette register (op >0D, 0-15), sprite
+*       numbers (ops >1A->1F, 0-31), sprite counts of 0 (ops >1A->1F,
+*       >23, >24: 0 ran 65536 times), SpriteMagnify 0 (op >20).
+*       ColorSRCH (op >11) never cleared EQ, so "not found" looked
+*       like "found" when the caller's EQ was already set.
+*       WriteCharString (op >2A) in multicolor mode set the cursor
+*       from registers that were never loaded.
+*       ColorSRCH returned X with status register 9 bits 1-7 (read
+*       as 1s) in R0 (found 12.14.2026: got >FE3C for >003C).
+*
+* Steps: see the labels. On an old MDOS the sprite count 0 check
+*        runs 65536 times through memory and leaves VDP garbage.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T7S,L6TEST\T7O,,RCO
+*        BIN\LINK L6TEST\T7L
+*********************************************************************
+WS     EQU  >F000
+*
+T7     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R1,1
+       BL   @SETMOD
+*
+       LI   R0,>36            VRFR register 100
+       LI   R1,100
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       LI   R10,>0036         R0 must come back as it went in
+       BL   @CHK
+       DATA L1
+*
+       LI   R0,0              SetVideoMode 11
+       LI   R1,11
+       XOP  @VIDEO,0
+       LI   R0,1
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       LI   R10,1
+       BL   @CHK
+       DATA L2
+*
+       LI   R0,>38            palette copies before
+       LI   R1,PAL1
+       XOP  @VIDEO,0
+       LI   R0,>39
+       LI   R1,PAL1+32
+       XOP  @VIDEO,0
+       LI   R0,>0D            SetColPalette register 16
+       LI   R1,16
+       LI   R2,>0777
+       XOP  @VIDEO,0
+       LI   R0,>38
+       LI   R1,PAL2
+       XOP  @VIDEO,0
+       LI   R0,>39
+       LI   R1,PAL2+32
+       XOP  @VIDEO,0
+       CLR  R9
+       CLR  R1
+T7A    C    @PAL1(R1),@PAL2(R1)
+       JEQ  T7B
+       INC  R9
+T7B    INCT R1
+       CI   R1,64
+       JL   T7A
+       CLR  R10
+       BL   @CHK
+       DATA L3
+*
+* multicolor: cursor after WriteCharString with R3 = 0
+*
+       LI   R1,2
+       BL   @SETMOD
+       LI   R0,2              SetCurPos 3,4: WriteCharString
+       LI   R1,3              must leave the cursor alone
+       LI   R2,4              (mode 2 has no text to write)
+       XOP  @VIDEO,0
+       LI   R0,>2A
+       LI   R1,CHA
+       LI   R2,1
+       CLR  R3                move the cursor
+       XOP  @VIDEO,0
+       LI   R0,3
+       XOP  @VIDEO,0
+       MOV  R1,@GOT1
+       MOV  R0,R9
+       LI   R10,3
+       BL   @CHK
+       DATA L4
+       MOV  @GOT1,R9
+       LI   R10,4
+       BL   @CHK
+       DATA L5
+*
+* graphics 4: ColorSRCH
+*
+       LI   R1,6
+       BL   @SETMOD
+       LI   R0,>11            search right from (10,10) for color 7
+       LI   R1,10
+       LI   R2,10
+       LI   R3,>FF07
+       C    R0,R0             EQ on before the call
+       XOP  @VIDEO,0
+       STST R9
+       ANDI R9,>2000
+       CLR  R10
+       BL   @CHK
+       DATA L6
+       LI   R0,>0E
+       LI   R1,60
+       LI   R2,10
+       LI   R3,>0700
+       CLR  R4
+       CLR  R6
+       XOP  @VIDEO,0
+       LI   R0,>11
+       LI   R1,10
+       LI   R2,10
+       LI   R3,>FF07
+       XOP  @VIDEO,0
+       STST R9
+       MOV  R0,@GOT1
+       ANDI R9,>2000
+       LI   R10,>2000
+       BL   @CHK
+       DATA L7
+       MOV  @GOT1,R9
+       LI   R10,60
+       BL   @CHK
+       DATA L8
+*
+* graphics 2: sprites
+*
+       LI   R1,4
+       BL   @SETMOD
+       LI   R0,>1A            SpriteDef sprite 8 at row 50, col 60
+       LI   R1,SDEF
+       LI   R2,1
+       XOP  @VIDEO,0
+       LI   R0,>1C            SpriteLocate "sprite 40" = 8
+       LI   R1,SLOC
+       LI   R2,1
+       XOP  @VIDEO,0
+       BL   @POS8
+       LI   R10,100
+       BL   @CHK
+       DATA L9
+       MOV  @GOT1,R9
+       LI   R10,120
+       BL   @CHK
+       DATA L10
+       LI   R0,>1F            SpritePattern "sprite 40" = 8, pattern 5
+       LI   R1,SPAT
+       LI   R2,1
+       XOP  @VIDEO,0
+       LI   R1,SATBL
+       LI   R2,8*4+2
+       LI   R3,GOT1
+       LI   R4,1
+       BL   @VRD
+       CLR  R9
+       MOVB @GOT1,R9
+       SWPB R9
+       LI   R10,5
+       BL   @CHK
+       DATA L11
+*
+       LI   R0,>36            register 1 before
+       LI   R1,1
+       XOP  @VIDEO,0
+       MOV  R0,@REG1
+       LI   R0,>20            SpriteMagnify 0
+       CLR  R1
+       XOP  @VIDEO,0
+       LI   R0,>36
+       LI   R1,1
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       ANDI R9,>00F8          mode and screen bits unchanged
+       MOV  @REG1,R10
+       ANDI R10,>00F8
+       BL   @CHK
+       DATA L12
+*
+       LI   R0,>1C            SpriteLocate with a count of 0
+       LI   R1,SLOC0
+       CLR  R2
+       XOP  @VIDEO,0
+       BL   @POS8
+       LI   R10,100
+       BL   @CHK
+       DATA L13
+       B    @REPORT
+*
+POS8   LI   R0,>21            SpritePosition of sprite 8
+       LI   R1,8
+       CLR  R2
+       XOP  @VIDEO,0
+       MOV  R1,@GOT1
+       MOV  R0,R9
+       RT
+*
+SDEF   DATA 8,0,50,60,0,0,15
+SLOC   DATA 40,100,120
+SPAT   DATA 40,5
+SLOC0  DATA 8,30,30
+GOT1   DATA 0
+REG1   DATA 0
+CHA    TEXT 'A'
+       EVEN
+PAL1   BSS  64
+PAL2   BSS  64
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 7: range checks and small fixes'
+       BYTE >0D,>0A,0
+L1     TEXT 'VRFR register 100 refused (R0)       '
+       BYTE 0
+L2     TEXT 'SetVideoMode 11 refused (mode)       '
+       BYTE 0
+L3     TEXT 'SetColPalette 16: palette words moved'
+       BYTE 0
+L4     TEXT 'Mode 2 WriteCharString: cursor row   '
+       BYTE 0
+L5     TEXT 'Mode 2 WriteCharString: cursor column'
+       BYTE 0
+L6     TEXT 'ColorSRCH not found: EQ off          '
+       BYTE 0
+L7     TEXT 'ColorSRCH found: EQ on               '
+       BYTE 0
+L8     TEXT 'ColorSRCH found: X                   '
+       BYTE 0
+L9     TEXT 'SpriteLocate 40 = 8: row             '
+       BYTE 0
+L10    TEXT 'SpriteLocate 40 = 8: column          '
+       BYTE 0
+L11    TEXT 'SpritePattern 40 = 8: pattern        '
+       BYTE 0
+L12    TEXT 'SpriteMagnify 0: register 1 mode bits'
+       BYTE 0
+L13    TEXT 'SpriteLocate count 0: row unchanged  '
+       BYTE 0
+       EVEN
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

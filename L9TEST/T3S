@@ -1,0 +1,112 @@
+*********************************************************************
+* T3S  L9 test 3: Julian Date (XOP 9 op 6)            12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Fix 3: JULIAN tested the borrow of S R1,R7 with JNO (overflow)
+*        instead of JOC, so the high word was off by one when the
+*        low word crossed >8000 (2016-07-17..29: 65536 too small)
+*        or wrapped below 0 (1926-10-30..11-11, 2106-04-04..17:
+*        65536 too big). Day-of-week from such a date is off by 2.
+* Also: opcode 11 (past the table) must still return R0 = >FFFF
+*        after the dead user/system check was taken out.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L9TEST\T3S,L9TEST\T3O,,RCO
+*        BIN\LINK L9TEST\T3L
+*********************************************************************
+WS     EQU  >F000
+*
+T3     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R12,TAB1
+T3L1   MOV  *R12+,R1          month
+       JLT  T3J9
+       MOV  *R12+,R2          day
+       MOV  *R12+,R3          year
+       LI   R0,6
+       XOP  @NINE,0
+       MOV  R2,@SAVLO
+       MOV  R1,R9
+       MOV  *R12+,R10         want high word
+       BL   @CHKR
+       MOV  @SAVLO,R9
+       MOV  *R12+,R10         want low word
+       BL   @CHKR
+       JMP  T3L1
+*
+T3J9   BL   @X9
+       DATA 11,0              no such opcode
+       MOV  R0,R9
+       LI   R10,>FFFF
+       BL   @CHK
+       DATA L9
+       B    @REPORT
+*
+* CHK with the label taken from the table (R12)
+*
+CHKR   MOV  R11,@SAVR
+       MOV  *R12+,@CHKRL
+       BL   @CHK
+CHKRL  DATA 0
+       MOV  @SAVR,R11
+       RT
+*
+SAVLO  DATA 0
+SAVR   DATA 0
+*
+* month, day, year, want high, label high, want low, label low
+*;C+ 12.14.2026 order fixed: the loop reads want, label, want, label
+*
+TAB1   DATA 7,20,2016,>0025,L1H,>7FF6,L1L
+       DATA 7,17,2016,>0025,L2H,>7FF3,L2L
+       DATA 7,29,2016,>0025,L3H,>7FFF,L3L
+       DATA 11,5,1926,>0024,L4H,>FFF9,L4L
+       DATA 4,10,2106,>0025,L5H,>FFF8,L5L
+       DATA 7,30,2016,>0025,L6H,>8000,L6L
+       DATA 1,1,2000,>0025,L7H,>6859,L7L
+       DATA 12,14,2026,>0025,L8H,>8ECD,L8L
+       DATA >FFFF
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L9 test 3: Julian Date (op 6)'
+       BYTE >0D,>0A,0
+L1H    TEXT 'JD 7-20-2016 high          '
+       BYTE 0
+L1L    TEXT 'JD 7-20-2016 low           '
+       BYTE 0
+L2H    TEXT 'JD 7-17-2016 high          '
+       BYTE 0
+L2L    TEXT 'JD 7-17-2016 low           '
+       BYTE 0
+L3H    TEXT 'JD 7-29-2016 high          '
+       BYTE 0
+L3L    TEXT 'JD 7-29-2016 low           '
+       BYTE 0
+L4H    TEXT 'JD 11-5-1926 high          '
+       BYTE 0
+L4L    TEXT 'JD 11-5-1926 low           '
+       BYTE 0
+L5H    TEXT 'JD 4-10-2106 high          '
+       BYTE 0
+L5L    TEXT 'JD 4-10-2106 low           '
+       BYTE 0
+L6H    TEXT 'JD 7-30-2016 high (was ok) '
+       BYTE 0
+L6L    TEXT 'JD 7-30-2016 low (was ok)  '
+       BYTE 0
+L7H    TEXT 'JD 1-1-2000 high (was ok)  '
+       BYTE 0
+L7L    TEXT 'JD 1-1-2000 low (was ok)   '
+       BYTE 0
+L8H    TEXT 'JD 12-14-2026 high (was ok)'
+       BYTE 0
+L8L    TEXT 'JD 12-14-2026 low (was ok) '
+       BYTE 0
+L9     TEXT 'opcode 11 gives R0 >FFFF   '
+       BYTE 0
+       EVEN
+*
+       COPY "L9TEST\TCOMMON"
+*
+       END

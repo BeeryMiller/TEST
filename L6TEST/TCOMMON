@@ -1,0 +1,281 @@
+*********************************************************************
+* TCOMMON  Routines shared by the L6 keyboard/video XOP tests.
+*          COPY "L6TEST\TCOMMON" at the end of each test, before END.
+* 12.14.2026
+*
+* START  BL @START / DATA title   save the video mode, print title,
+*                                 clear the log
+* CHK    BL @CHK / DATA label     log R9 (got) against R10 (want);
+*                                 a difference counts as a failure
+* REPORT put the saved video mode back, print the log (waits
+*        for a key after each 18 lines), then
+*        RESULT: PASS or RESULT: FAIL, and exit to MDOS
+* SETMOD set video mode R1 (op 0), then fill TBLS (op >37)
+* VRD    read  R4 bytes of VDP memory at TBLS entry R1 + offset R2
+* VWR    write R4 bytes into the VDP the same way
+*        (R1 -> address word and register 14 word as GetTables
+*        gives them, R3 = CPU buffer; interrupts are off meanwhile)
+* GETCH  R9 = character at row R1, column R2 of the screen image
+*        (text and graphics 1 modes; @NCOL = characters per row)
+* GETPX  R9 = color of pixel X=R1, Y=R2 (op >0F, bitmap modes)
+* PUTSTR write R4 characters from R3 at row R1, column R2 (op >2A,
+*        cursor left where it was)
+* CHTAB  BL @CHTAB / DATA table    GETCH checks from a table
+* PXTAB  BL @PXTAB / DATA table    GETPX checks from a table
+*        table entries: row/X, col/Y, wanted value, label;
+*        >FFFF ends the table. In PXTAB a wanted value of >FFFF
+*        means the background color saved in @BG.
+* PRINT  BL @PRINT / DATA string   print a null-terminated string
+* PRINT2 same, string address already in R1
+* PRHEX  print R9 as 4 hex digits
+* DONE   print CR/LF and exit to MDOS
+*
+* Registers R0-R8 and R11 may be changed by any of these.
+* Tests keep their own values in memory words or R9, R10, R12.
+*********************************************************************
+VDPWD  EQU  >F100
+VDPRD  EQU  >F100
+VDPWA  EQU  >F102
+VDPSTA EQU  >F102
+*
+START  MOV  *R11+,@TITLEP
+       MOV  R11,@SAVR11
+       LI   R0,1              op 1, GetVideoMode
+       XOP  @VIDEO,0
+       MOV  R0,@OLDMOD
+       CLR  @LOGN
+       CLR  @NFAIL
+       MOV  @TITLEP,R1
+       BL   @PRINT2
+       MOV  @SAVR11,R11
+       RT
+*
+CHK    MOV  *R11+,R8          label
+CHKR   MOV  @LOGN,R1          (enter here with the label in R8)
+       CI   R1,LOGMAX
+       JHE  CHK9              log full: still count failures
+       SLA  R1,1
+       MOV  R1,R2
+       SLA  R1,1
+       A    R2,R1             R1 = entry * 6
+       MOV  R8,@LOGBUF(R1)
+       MOV  R9,@LOGBUF+2(R1)
+       MOV  R10,@LOGBUF+4(R1)
+       INC  @LOGN
+CHK9   C    R9,R10
+       JEQ  CHK8
+       INC  @NFAIL
+CHK8   RT
+*
+REPORT MOV  @OLDMOD,R1
+       CLR  R0                op 0, SetVideoMode (text again)
+       XOP  @VIDEO,0
+       MOV  @TITLEP,R1
+       BL   @PRINT2
+       CLR  R5                entry number
+       CLR  R4                entry offset
+       LI   R3,19             entries left on this screen + 1
+REP1   C    R5,@LOGN
+       JHE  REP9
+       DEC  R3                screen full?
+       JNE  REP3
+       LI   R1,MMORE          yes: wait for a key
+       BL   @PRINT2
+REPK   LI   R0,5              keyboard op, mode 5
+       XOP  @KEYX,0
+       JNE  REPK              EQ = a new key
+       LI   R1,CRLF
+       BL   @PRINT2
+       LI   R3,18
+REP3   MOV  @LOGBUF(R4),R1
+       BL   @PRINT2
+       LI   R1,MGOT
+       BL   @PRINT2
+       MOV  @LOGBUF+2(R4),R9
+       BL   @PRHEX
+       LI   R1,MWANT
+       BL   @PRINT2
+       MOV  @LOGBUF+4(R4),R9
+       BL   @PRHEX
+       C    @LOGBUF+2(R4),@LOGBUF+4(R4)
+       JEQ  REP2
+       LI   R1,MBAD
+       BL   @PRINT2
+REP2   LI   R1,CRLF
+       BL   @PRINT2
+       INC  R5
+       AI   R4,6
+       JMP  REP1
+REP9   MOV  @NFAIL,R9
+       JNE  REPF
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+REPF   BL   @PRINT
+       DATA FAILM
+       LI   R1,MFAILN
+       BL   @PRINT2
+       BL   @PRHEX
+       B    @DONE
+*
+SETMOD CLR  R0                op 0, SetVideoMode R1
+       XOP  @VIDEO,0
+       LI   R0,>37            op >37, GetTables
+       LI   R1,TBLS
+       XOP  @VIDEO,0
+       RT
+*
+VRD    CLR  R5
+       JMP  VAC
+VWR    LI   R5,>4000
+VAC    LIMI 0
+       MOV  @2(R1),R0         >8E0n, register 14 value
+       SWPB R0
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       MOV  *R1,R0
+       A    R2,R0
+       ANDI R0,>3FFF
+       SOC  R5,R0             >4000 = write
+       SWPB R0
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       MOV  R5,R5
+       JNE  VAC2
+VAC1   MOVB @VDPRD,*R3+
+       DEC  R4
+       JNE  VAC1
+       JMP  VAC3
+VAC2   MOVB *R3+,@VDPWD
+       DEC  R4
+       JNE  VAC2
+VAC3   LIMI 2                 MDOS task default
+       RT
+*
+PRINT  MOV  *R11+,R1
+PRINT2 CLR  R2                0 = null terminated
+       LI   R0,>27            video op >27, WriteTTY
+       XOP  @VIDEO,0
+       RT
+*
+PRHEX  LI   R7,4              four hex digits
+PRHX1  SRC  R9,12             next nibble to the bottom
+       MOV  R9,R6
+       ANDI R6,>000F
+       MOVB @HEXDIG(R6),@CHRBUF
+       LI   R0,>27
+       LI   R1,CHRBUF
+       LI   R2,1
+       XOP  @VIDEO,0
+       DEC  R7
+       JNE  PRHX1             R9 is back to its value after 4 turns
+       RT
+*
+DONE   LI   R1,CRLF
+       BL   @PRINT2
+       BLWP @0                back to MDOS
+*
+GETCH  MOV  R11,@GRET
+       MOV  R1,R6
+       MPY  @NCOL,R6          R7 = row * columns
+       A    R7,R2
+       LI   R1,STBL
+       LI   R3,CHRBUF
+       LI   R4,1
+       BL   @VRD
+       CLR  R9
+       MOVB @CHRBUF,R9
+       SWPB R9
+       MOV  @GRET,R11
+       RT
+*
+GETPX  LI   R0,>0F            op >0F, GetPixelColor
+       XOP  @VIDEO,0
+       MOV  R0,R9
+       SRL  R9,8
+       RT
+*
+PUTSTR MOV  R11,@GRET
+       LI   R0,2              op 2, SetCurPos
+       XOP  @VIDEO,0
+       LI   R0,>2A            op >2A, WriteCharString
+       MOV  R3,R1
+       MOV  R4,R2
+       SETO R3                leave the cursor alone
+       XOP  @VIDEO,0
+       MOV  @GRET,R11
+       RT
+*
+CHTAB  MOV  *R11+,R12
+       MOV  R11,@TRET
+CHTB1  MOV  *R12+,R1
+       JLT  CHTB9
+       MOV  *R12+,R2
+       BL   @GETCH
+       MOV  *R12+,R10
+       MOV  *R12+,R8
+       BL   @CHKR
+       JMP  CHTB1
+CHTB9  MOV  @TRET,R11
+       RT
+*
+PXTAB  MOV  *R11+,R12
+       MOV  R11,@TRET
+PXTB1  MOV  *R12+,R1
+       JLT  PXTB9
+       MOV  *R12+,R2
+       BL   @GETPX
+       MOV  *R12+,R10
+       CI   R10,>FFFF
+       JNE  PXTB3
+       MOV  @BG,R10
+PXTB3  MOV  *R12+,R8
+       BL   @CHKR
+       JMP  PXTB1
+PXTB9  MOV  @TRET,R11
+       RT
+*
+* Table addresses from GetTables, 2 words each (address, >8E0n)
+TBLS
+CTBL   DATA 0,0               color table (blink table in text 2)
+PTBL   DATA 0,0               pattern table
+STBL   DATA 0,0               screen image (name) table
+SATBL  DATA 0,0               sprite attributes
+SPTBL  DATA 0,0               sprite patterns
+SCTBL  DATA 0,0               sprite colors
+*
+NCOL   DATA 80
+BG     DATA 0
+GRET   DATA 0
+TRET   DATA 0
+VIDEO  DATA 6
+KEYX   DATA 5
+OLDMOD DATA 0
+TITLEP DATA 0
+SAVR11 DATA 0
+LOGN   DATA 0
+NFAIL  DATA 0
+LOGMAX EQU  60
+LOGBUF BSS  360
+CRLF   BYTE >0D,>0A,0
+CHRBUF BYTE 0,0
+HEXDIG TEXT '0123456789ABCDEF'
+MGOT   TEXT ' got '
+       BYTE 0
+MWANT  TEXT ' want '
+       BYTE 0
+MMORE  TEXT '-- more: press a key --'
+       BYTE 0
+MBAD   TEXT '  <-- BAD'
+       BYTE 0
+MFAILN TEXT 'Checks that failed: '
+       BYTE 0
+PASSM  BYTE >0D,>0A
+       TEXT 'RESULT: PASS, fixed behaviour'
+       BYTE >0D,>0A,0
+FAILM  BYTE >0D,>0A
+       TEXT 'RESULT: FAIL, the bug is present'
+       BYTE >0D,>0A,0
+       EVEN

@@ -1,0 +1,671 @@
+* File: MANAGE2T
+*
+* 05/08/96  tat, Changed memory count to reflect fast ram at >c0-ef
+*                2 of 3 changes in this file, the other is in MANAGE2S
+*
+*
+*02.03.2021 tat, 25 years later, proved pages >c0-e7 are NOT fast ram.
+*                one wait state is in effect. See M.Zapf test routine
+*
+*01.28.2022 tat, fix to Opcode 7 Share Memory Use
+*      Note: See MDOS 731 PM for information about the memory leak
+*
+;C+ 12.13.2026 Bug fixes (see also MANAGE2S):
+;C+      Op 6: REFCNT drops by one per attachment of the group in the task
+;C+      Op 6: update SYSREG+1 when a window 1 page is released
+;C+            (task calls only, not Free Task)
+;C+      Op 7: link padding nodes into the task's list (were left detached)
+;C+      Op 7: reject groups that would extend past virtual page 255
+;C+      Op 7: out-of-nodes clean-up now returns error 8 (returned 0)
+;C+      Op A: FREPAG no longer zeroed when the first free list empties
+;C+      Op E: stop at >1FFD, never overwrite the count word at >1FFE
+;C+      FRESUB: FREPAG set to second list when first list is empty
+;C+      Op 9: free each node before FRESUB, pages no longer lost when
+;C+            the node table is empty at task exit
+;C+
+*******************************************************************************
+*
+*  opcode #6, release shared pages (type)
+*      pass:             r1=type
+*      return:           r0=error code
+*      also have to check their current execution map
+*
+MEMOP6 MOV  @2(R13),R1
+       JEQ  OP6ER6
+       CI   R1,>FF
+       JHE  OP6ER6
+*
+       SLA  R1,8              entry for REMOVE TASK
+CALOP6 LI   R3,COMNOD         check to see if type is already defined
+       MOV  R3,R4             pointer to previous link, in case of delete
+OP6L1  MOV  *R4,R5
+       JEQ  OP6ER6            doesn't yet exist...
+       MOV  R4,R3             pointer to previous link
+       MOV  R5,R4             point at this header
+       MOV  @2(R4),R5         point at node with REF COUNT
+       MOV  *R5,R5            point at node with 1st PAGE in it...
+       CB   R1,@MEMTYP(R5)    are they the same?
+       JNE  OP6L1             nope
+*
+       CLR  @TRIMF            can't trim until we find some
+       CLR  R8                ;C+ 12.13.2026, count attachments of this group
+       MOV  @MEMLST,R6
+OP6L2  MOV  *R6,R6            note that we don't check first node
+       JEQ  OP6J1
+       CB   @MEMTYP(R6),R1    is it the right type?
+       JNE  OP6L2             nope, try next node
+       CB   @MEMPAG(R6),@MEMPAG(R5) ;C+ first page of the group?
+       JNE  OP6L2Z            ;C+ no
+       INC  R8                ;C+ yes, one more attachment (op 5 or op 7)
+*
+* check current execution map, see if it needs deleting from there
+*
+; C-        LI   R7,TSKMAP
+OP6L2Z LI   R7,TSKMAP         ;C+
+OP6L2A CI   R7,TSKMAP+8
+       JEQ  OP6J0
+       CB   @MEMPAG(R6),*R7+
+       JNE  OP6L2A
+       MOVB @NULLP,@-1(R7)
+       JMP  OP6L2A
+*
+OP6J0  SETO @TRIMF            we might have to trim...
+       MOV  @NULLP,@2(R6)     this one becomes unused
+       JMP  OP6L2
+*
+; C- OP6J1  MOV  @TRIMF,R0
+; C-        JEQ  MEM6RT            this guy didn't have any of that type page
+; C-        MOV  @2(R4),R5         point at the type node with REFCNT
+; C-        DEC  @2(R5)            one less ref to this type...
+; C-        JGT  MEM6RT            still some other references to it...
+;C+
+;C+ 12.13.2026, window 1 comes back from SYSREG+1 on return (as op 3).
+;C+  Only for a task's own call: Free Task (op 9) runs this code as a
+;C+  system call, when SYSREG holds the system's map. For a task call
+;C+  with nothing released, TSKMAP+1 still equals SYSREG+1.
+;C+
+OP6J1  STWP R0                ;C+ same test as XOPENT
+       C    R0,@>40           ;C+ called by the system?
+       JEQ  OP6J1A            ;C+ yes, leave SYSREG alone
+       MOVB @TSKMAP+1,@SYSREG+1 ;C+
+OP6J1A MOV  @TRIMF,R0         ;C+
+       JEQ  MEM6RT            ;C+ this guy didn't have any of that type page
+       MOV  @2(R4),R5         ;C+ point at the type node with REFCNT
+       S    R8,@2(R5)         ;C+ 12.13.2026, one less ref per attachment
+       JGT  MEM6RT            ;C+ still some other references to it...
+       CLR  @2(R5)            ;C+ 12.14.2026, REFCNT node must read 0 below,
+;C+                             or OP6L3 would free it as a page
+*
+* here, delete shared type from overall typed list...
+*
+       MOV  *R4,*R3           remove this list from chain
+       MOV  @NODFRE,*R4       \
+       MOV  R4,@NODFRE         \ link this one to free list
+OP6L3  MOV  *R5,R4            save link to next one
+       MOV  @NODFRE,*R5       \
+       MOV  R5,@NODFRE         \ link it to free list
+       MOV  @2(R5),R12
+       JEQ  OP6J2             this was the node with REFCNT in it
+       SLA  R12,8
+       MOV  R11,R10
+       BL   @FRESUB
+       MOV  R10,R11
+*
+OP6J2  MOV  R4,R5             point to next node
+       JNE  OP6L3             if not NIL, then go back to delete it...
+       JMP  MEM6RT
+*
+OP6ER6 MOV  @H0006,*R13
+MEM6RT B    @TRIM
+*
+*******************************************************************************
+*
+*  opcode #7, get shared pages
+*      pass:             r1=type
+*                        r2=local page number for start of shared area
+*      return:           r0=error code
+*
+MEMOP7 MOV  @2(R13),R1
+       JEQ  OP7ER6
+       CI   R1,>FF
+       JHE  OP7ER6
+       MOV  @4(R13),R2
+       JEQ  OP7ER2
+       CI   R2,255            ;C+ 12.13.2026, virtual pages are 0-255
+       JH   OP7ER7            ;C+
+*
+       CLR  R0
+       MOV  @MEMLST,R6
+       CLR  @TRIMF
+*
+OP7L1  C    R0,R2             scanned enough yet?
+
+
+*      JHE  OP7J3             yes, now go to try overlaying the shared space
+
+       JHE  TESCHFIX          1.28.2022 FIX
+
+       INC  R0                one more node
+       MOV  *R6,R7            point at next one
+       JNE  OP7J2             jump if it exists
+*
+       SETO @TRIMF            might need to trim later, if error
+       MOV  @NODFRE,R7        get a free node
+       JNE  OP7J1             jump if a free node is available
+       MOV  @H0008,*R13       ERROR!
+       JMP  MEM7RT
+*
+OP7J1  MOV  *R7,@NODFRE       make free list a bit shorter
+       CLR  *R7               it points to NIL
+       MOV  @NULLP,@2(R7)
+       MOV  R7,*R6            ;C+ 12.13.2026, link it onto the user's list
+OP7J2  MOV  R7,R6             point to it
+       JMP  OP7L1             go back and test this one
+*
+* find list for this shared type
+*
+
+TESCHFIX
+       SLA  R1,8
+       LI   R4,COMNOD         check to see if type is already defined
+OP7L2  MOV  *R4,R5
+       JEQ  OP7ER6            doesn't yet exist...
+       MOV  R5,R4             point at this header
+       MOV  @2(R4),R5         point at node with REF COUNT
+       MOV  R5,R9             save node with REFCNT
+       MOV  *R5,R5            point at node with 1st PAGE in it...
+       CB   R1,@MEMTYP(R5)    are they the same?
+       JNE  OP7L2             nope
+*
+* now to start overlaying them.
+* when we start r6=r7= 1st to overlay  r4=type header r5=1st to use
+*
+OP7L3  C    @2(R7),@NULLP     is it a node we can overlay?
+       JEQ  OP7J3             yes, go to it!
+*
+OP7L4  C    R6,R7             no, so we have to blank the ones already done
+       JEQ  OP7ER7            we've patched all of them
+       MOV  @NULLP,@2(R6)     blank this one
+       MOV  *R6,R6            go to next
+       JMP  OP7L4
+*
+OP7J3  MOV  @2(R5),@2(R7)     copy the page ref to user's list
+       MOV  *R5,R5            point at next one to copy over
+       JNE  OP7J5             more to copy...go do it
+*
+       INC  @2(R9)            bump REFCNT
+       JMP  MEM7RT            all done
+*
+; C- OP7J5  MOV  *R7,R8            next place to put one
+OP7J5  CI   R0,255            ;C+ 12.13.2026, would pass virtual page 255?
+       JHE  OP7E7A            ;C+ yes, undo and report error 7
+       MOV  *R7,R8            ;C+ next place to put one
+       JNE  OP7J4             no need to fetch one from NODFREes
+*
+       MOV  @NODFRE,R8
+       JEQ  OP7ER8            no more free nodes!
+*
+       SETO @TRIMF            we would trim if there is an error
+       MOV  *R8,@NODFRE       make free list shorter
+       CLR  *R8               \
+       MOV  @NULLP,@2(R8)      \ initialize this node
+       MOV  R8,*R7            link it on to end of list
+*
+OP7J4  MOV  R8,R7
+       INC  R0                ;C+ virtual page number of R7
+       JMP  OP7L3
+*
+OP7ER2 MOV  @H0002,*R13
+       JMP  MEM7RT
+OP7ER6 MOV  @H0006,*R13
+       JMP  MEM7RT
+OP7ER7 MOV  @H0007,*R13
+       JMP  MEM7RT
+*
+; C- OP7ER8 C R6,R7 no, so we have to blank the ones already done
+OP7E7A MOV  @H0007,*R13       ;C+ 12.13.2026
+       JMP  OP7EBK            ;C+
+OP7ER8 MOV  @H0008,*R13       ;C+ 12.13.2026, error was never reported
+OP7EBK C    R6,R7             ;C+ no, so we have to blank the ones already done
+       JEQ  OP7E8A            we've patched all but last one of em
+       MOV  @NULLP,@2(R6)     blank this one
+       MOV  *R6,R6            go to next
+; C-        JMP  OP7ER8
+       JMP  OP7EBK            ;C+
+*
+OP7E8A MOV  @NULLP,@2(R7)     this one must also go
+MEM7RT B    @TRIM
+*
+*******************************************************************************
+*
+*  opcode #8, return size of shared page group
+*      pass:             r1=type
+*      return:           r0=error code
+*                        r1=number of pages in shared group
+*
+MEMOP8 MOV  @2(R13),R1
+       JEQ  OP8ER6
+       CI   R1,>FF
+       JHE  OP8ER6
+*
+       SLA  R1,8
+       LI   R4,COMNOD         check to see if type is already defined
+OP8L1  MOV  *R4,R5
+       JEQ  OP8ER6            doesn't yet exist...
+       MOV  R5,R4             point at this header
+       MOV  @2(R4),R5         point at node with REF COUNT
+       MOV  *R5,R5            point at node with 1st PAGE in it...
+       CB   R1,@MEMTYP(R5)    are they the same?
+       JNE  OP8L1             nope
+*
+       CLR  R0
+*
+OP8L2  INC  R0                one more node in this shared group
+       MOV  *R5,R5            go to next node
+       JNE  OP8L2             if pointer is not NIL
+       MOV  R0,@2(R13)        return the count to the user
+       JMP  MEM8RT
+*
+OP8ER6 MOV  @H0006,*R13
+MEM8RT RT
+*
+*******************************************************************************
+*
+* privileged system XOPS for memory management
+*
+*******************************************************************************
+*
+* opcode #9 : release task    in: nil        (task header at >8000)
+*                             out: nil
+*
+SYSOPT MOV  R11,@MEM9RT+2
+*
+; C-        MOV  @MEMLST,R2
+; C-        MOV  *R2,R2            point to next node, if there is one.
+; C-        JEQ  MEM9RT            no nodes in page list
+; C- *
+; C-        CLR  R1                last type = private
+; C- *
+; C- MEM910 MOV  R1,R1
+; C-        JEQ  MEM912            last type was private...do full check
+; C- *
+; C-        CB   R1,@MEMTYP(R2)
+; C- JEQ MEM925 this node is continuation of shared...release it
+; C- *
+; C-        CLR  R1
+; C- MEM912 MOVB @MEMTYP(R2),R1    get page type
+; C-        JEQ  MEM920
+; C- *
+; C-        CB   R1,@NULLP
+; C-        JNE  MEM930            release a shared node
+; C- *
+; C-        CLR  R1                unused nodes are considered private
+; C-        JMP  MEM925            add the node to the free list
+; C- *
+; C- MEM920 CLR  R12               release private page
+; C-        MOVB @MEMPAG(R2),R12
+; C- *
+; C-        BL   @FRESUB
+; C- *
+; C- MEM925 MOV  @NULLP,@MEMTYP(R2)       make the node use an undefined page
+; C-        MOV  *R2,R2
+; C-        JNE  MEM910
+; C-        JMP  MEM9RT
+; C- *
+; C- MEM930 MOV  R1,@MEM9R1
+; C-        MOV  R2,@MEM9R2
+; C-        MOV  *R2,@MEM9PN
+; C- *
+; C-        BL   @CALOP6           release the shared page group
+; C- *
+; C-        MOV  @MEM9R1,R1
+; C-        MOV  @MEM9R2,R2
+; C- *
+; C-        C    *R2,@MEM9PN       if pointer changed, then
+; C-        JNE  MEM9RT            shared group got trimmed off...done.
+; C- *
+; C-        JMP  MEM925            release node from page list
+; C- *
+; C- MEM9R1 DATA 0
+; C- MEM9R2 DATA 0
+; C- MEM9PN DATA 0
+;C+ 12.13.2026, rewritten. The old loop called FRESUB for each private
+;C+  page while all of the task's nodes were still in use (they were only
+;C+  freed by TRIM at the end), so with no free node the pages were lost.
+;C+  Now each node after page 0 is unlinked from the head of the list and
+;C+  put on NODFRE BEFORE FRESUB runs, so FRESUB always has a node.
+;C+  CALOP6 only ever sees a valid list.
+;C+
+       MOV  @MEMLST,R3        ;C+ node for page 0 (the header, kept)
+MEM910 MOV  *R3,R2            ;C+ first node after page 0
+       JEQ  MEM9RT            ;C+ none left
+       MOVB @MEMTYP(R2),R1    ;C+ get page type
+       JEQ  MEM920            ;C+ private
+       CB   R1,@NULLP         ;C+
+       JNE  MEM930            ;C+ shared
+;C+
+MEM920 MOVB @MEMPAG(R2),R12   ;C+ page for FRESUB (msb)
+       MOV  *R2,*R3           ;C+ unlink the node from the list
+       MOV  @NODFRE,*R2       ;C+ \
+       MOV  R2,@NODFRE        ;C+ \ and put it on the free node list
+       MOVB R1,R1             ;C+ private page?
+       JNE  MEM910            ;C+ no, it was a hole
+       BL   @FRESUB           ;C+ return the page (can use the node above)
+       JMP  MEM910            ;C+
+;C+
+MEM930 BL   @CALOP6           ;C+ release the shared page group
+       MOV  @NULLP,@MEMTYP(R2) ;C+ (in case the type was not found)
+       MOV  @MEMLST,R3        ;C+ CALOP6 changed r3
+       JMP  MEM910            ;C+ the node is now a hole, freed next pass
+*
+MEM9RT LI   R11,0
+       SETO @TRIMF
+       B    @TRIM
+*
+*******************************************************************************
+*
+* opcode #A :  page get  in:  r0=>000A
+*                             r1=page number to get,
+*                                 if r1h <> 0, get first available
+*                             r2=speed flag   <>0 means fast
+*                       out:  r0=error code
+*                             r1=pointer to node
+*                             r2=page number from node
+*
+SYSOP0 CLR  R2
+       MOV  @FRECNT,R0
+       JNE  SY0#J#
+       B    @SY0ER1
+*
+SY0#J# MOV  @2(R13),R1
+       MOVB R1,R1
+       JNE  SOP0J1
+*
+       SLA  R1,8
+       LI   R3,FREPAG
+*
+SY0#L1 MOV  *R3,R2
+       JNE  SY0#J0
+       B    @SY0ER1
+*
+SY0#J0 CB   @MEMPAG(R2),R1
+       JEQ  SY0#J1
+       MOV  R2,R3
+       JMP  SY0#L1
+*
+* take care of FAST#0,FAST#L,SLOW#0,SLOW#L
+*
+SY0#J1 MOV  *R2,*R3      always remove this node
+       C    R2,@FAST#0
+       JNE  SY0#J3
+       C    R2,@FAST#L
+       JNE  SY0#J2
+       CLR  @FAST#0
+       CLR  @FAST#L
+       JMP  SY0#J7
+*
+SY0#J2 MOV  *R2,@FAST#0
+       JMP  SY0#J7
+*
+SY0#J3 C    R2,@FAST#L
+       JNE  SY0#J4
+       MOV  R3,@FAST#L
+       JMP  SY0#J7
+*
+SY0#J4 C    R2,@SLOW#0
+       JNE  SY0#J6
+       C    R2,@SLOW#L
+       JNE  SY0#J5
+       CLR  @SLOW#0
+       CLR  @SLOW#L
+       JMP  SY0#J7
+*
+SY0#J5 MOV  *R2,@SLOW#0
+       JMP  SY0#J7
+*
+SY0#J6 C    R2,@SLOW#L
+       JNE  SY0#J7
+       MOV  R3,@SLOW#L
+*
+* now to see if FSTCNT should be decremented
+*
+SY0#J7 CI   R1,>F000
+       JHE  SOP0RT
+
+*      CI   R1,>C000     TAT, 5/8/96         CHANGE 2/3
+       CI   R1,>E800     tat, 3-2-2021,revert code
+       JHE  SY0#J8
+
+       CI   R1,>8000
+       JHE  SOP0RT
+       MOV  @MEGFLG,R0
+       JEQ  SOP0RT
+*
+SY0#J8 DEC  @FSTCNT
+       JMP  SOP0RT
+*
+SOP0J1 MOV  @FAST#0,R2             are there any fast pages?
+       JEQ  SOP0J6                 no, allocate slow pages
+*                                  slow always pointed by FREPAG if using
+       C    @MEGFLG,@HFFFF         do we have lots of fast memory?
+       JEQ  SOP0J2                 YES, allocate fast pages
+*
+       MOV  @SLOW#0,@SLOW#0        are there any slow pages?
+       JEQ  SOP0J2                 no, allocate fast pages
+*
+       MOV  @4(R13),R10            does user want fast pages?
+       JEQ  SOP0J6                 NO, give him some slow pages
+*
+* allocate a fast page...
+*
+SOP0J2 DEC  @FSTCNT                update count of fast pages free
+       JNE  SOP0J3                 any left? (if there are, we're ok)
+*
+       CLR  @FAST#0                make fast list empty
+       CLR  @FAST#L                "
+       MOV  @SLOW#0,@FREPAG        scan slow list first...
+       JMP  SOP0J4                 go to put the node into the free node list
+*
+SOP0J3 MOV  *R2,@FAST#0            bump pointer
+SOP0J4 MOV  @MEGFLG,R3             meg?
+       JNE  SOP0J5                 yes, don't fix slow list
+       MOV  @SLOW#L,R3             slow list there?
+       JEQ  SOP0J5                 no, can't patch it
+       MOV  @FAST#0,*R3            patch slow list
+       JMP  SOP0RT
+*
+; C- SOP0J5 MOV  @FAST#0,@FREPAG        update FREPAG
+; C-        JMP  SOP0RT                 check for more pages to allocate
+SOP0J5 MOV  @FAST#0,R3        ;C+ 12.13.2026, if fast list is now empty,
+       JEQ  SOP0RT            ;C+ keep FREPAG=SLOW#0 set above
+       MOV  R3,@FREPAG        ;C+ update FREPAG
+       JMP  SOP0RT            ;C+
+*
+* allocate a slow page...
+*
+SOP0J6 MOV  @SLOW#0,R2
+       C    @SLOW#0,@SLOW#L        any slow pages left after this?
+       JNE  SOP0J7                 yes, we're ok
+*
+       CLR  @SLOW#0                make slow list empty
+       CLR  @SLOW#L                "
+       MOV  @FAST#0,@FREPAG        scan fast list first...
+       JMP  SOP0J8                 put the node away
+*
+SOP0J7 MOV  *R2,@SLOW#0            bump pointer
+; C- SOP0J8 MOV  @SLOW#0,@FREPAG        update FREPAG
+SOP0J8 MOV  @SLOW#0,R3        ;C+ 12.13.2026, if slow list is now empty,
+       JEQ  SOP0RT            ;C+ keep FREPAG=FAST#0 set above
+       MOV  R3,@FREPAG        ;C+ update FREPAG
+       JMP  SOP0RT
+*
+***************************
+*
+SY0ER1 MOV  @H0001,*R13
+       JMP  SOP0R2            move SOP0R2 to the RT 2/20/1988 (bug fix)
+*
+SOP0RT DEC  @FRECNT
+       MOV  R2,@2(R13)             one less page to give to user
+       CLR  *R2
+       MOVB @H00,@MEMTYP(R2)
+       CLR  @4(R13)
+       MOVB @MEMPAG(R2),@4(R13)
+SOP0R2 RT
+*
+*******************************************************************************
+*
+* opcode #B : add page to free pages in system
+*               in:      r0=>000B
+*                        r1=page number
+*              out:      r0= error if no free nodes available
+*
+SYSOP1 MOV  @2(R13),R12
+       SLA  R12,8
+       MOV  R11,R10
+       BL   @FRESUB
+       MOV  R10,R11
+       RT
+*
+*******************************************************************************
+*
+* opcode #C : add a node to the list of free nodes
+*               in:      r0=>000C
+*                        r1=pointer to node
+*              out:   no errors
+*
+SYSOP2 MOV  @2(R13),R1
+       MOV  @NODFRE,*R1
+       MOV  R1,@NODFRE
+       CLR  @2(R1)
+       RT
+*
+*******************************************************************************
+*
+* opcode #D : link a node to the specified node
+*               in:      r0=>000D
+*                        r1=pointer to node
+*                        r2=pointer to node to link to
+*              out:   no errors
+*
+SYSOP3 MOV  @2(R13),R1
+       MOV  @4(R13),R2
+       MOV  *R2,*R1           link to rest
+       MOV  R1,*R2            wedge it in
+       MOVB @H00,@MEMTYP(R1)
+       RT
+*
+*******************************************************************************
+*
+*  opcode #E, get address map  (system)
+*      return:           R0= count of valid pages
+*
+SYSOP4 MOV  @MEMLST,R3
+       LI   R1,>1EFE
+       SETO *R1+
+       CLR  R0
+*
+SYS4L1 MOVB @MEMPAG(R3),*R1+
+       INC  R0
+; C-        MOV  *R3,R3
+; C-        JEQ  SYS4RT
+; C-        JMP  SYS4L1
+       CI   R1,>1FFE          ;C+ 12.13.2026, list is full, keep the count word
+       JHE  SYS4RT            ;C+
+       MOV  *R3,R3            ;C+
+       JNE  SYS4L1            ;C+
+*
+SYS4RT MOV  R0,*R13
+       MOV  R0,@>1FFE
+       RT
+*
+*******************************************************************************
+*
+* FRESUB, take page number in r12 msb and return it to proper free list...
+*
+*
+FRESUB MOV  R12,R9
+       SRL  R9,8
+       MOV  @NODFRE,R8             get a free node
+       JEQ  FERR#8
+*
+       MOV  *R8,@NODFRE            remove it from the free list
+       MOV  R9,@MEMTYP(R8)
+*
+       CI   R9,128                 in the low 1 meg of ram?
+       JHE  FREE1                  no, check to see if it's in expansion
+*
+       MOV  @MEGFLG,R12            do we have 1meg?
+       JEQ  FREE4                  no, must be 512k of slow memory
+       JMP  FREE2                  add this node to the fast list
+*
+; mod 3 of 3 for 384K ram ;3-2-2021,reverted
+* FREE1  CI   R9,>C0            TAT, 5/8/96, change 3/3
+FREE1  CI   R9,>E8                 is it lower than static rams?
+       JL   FREE4                  yes, slow external expansion
+       CI   R9,>F0                 higher than statics pages?
+       JHE  FREE4        ;(technically, shouldn't add ram if in eprom space)
+*
+FREE2  MOV  @FAST#0,*R8            add the page to the fast list
+       JNE  FREE3
+       MOV  R8,@FAST#L
+*
+FREE3  MOV  R8,@FAST#0
+       INC  @FSTCNT
+       JMP  FREE6
+*
+FREE4  MOV  @SLOW#0,*R8            add the page to the slow list
+       JNE  FREE5
+       MOV  R8,@SLOW#L
+FREE5  MOV  R8,@SLOW#0
+FREE6  INC  @FRECNT
+*
+       MOV  @SLOW#0,R7        get head of slow list
+       MOV  @SLOW#L,R8        get tail of slow list
+       MOV  @FAST#0,R9        get head of fast list
+*
+       MOV  @MEGFLG,R12       check for 1 meg option
+       JEQ  FREE7             option not installed
+*
+       MOV  @FAST#0,R7        get head of fast list
+       MOV  @FAST#L,R8        get tail of fast list
+       MOV  @SLOW#0,R9        get head of slow list
+*
+FREE7  MOV  R7,@FREPAG
+; C-        JEQ  FRERTN            the first list does not exist, can't link
+       JEQ  FREE8             ;C+ the first list does not exist, can't link
+       MOV  R9,*R8            link the two lists in order
+       JMP  FRERTN
+*
+FREE8  MOV  R9,@FREPAG
+       JMP  FRERTN
+*
+FERR#8 MOV  @H0008,*R13
+FRERTN RT
+*
+*******************************************************************************
+*
+* TRIM unused nodes from end of list..
+*
+TRIM   ABS  @TRIMF
+       JEQ  NOTRIM
+       MOV  @MEMLST,R1
+       MOV  R1,R4                            pointer to last good node
+*
+TRIM2  C    @2(R1),@NULLP
+       JEQ  TRIM3                            go to next node, this is blank
+       MOV  R1,R4                            this becomes last valid node
+*
+TRIM3  MOV  *R1,R1                           point at next node
+       JNE  TRIM2                            if more, test them too
+*
+       MOV  *R4,R1
+       JEQ  NOTRIM
+*
+TRIM4  CLR  *R4
+TRIM5  MOV  *R1,R4                           save pointer to next node
+       MOV  @NODFRE,*R1                      this node points to free list
+       MOV  R1,@NODFRE                       this becomes first in free list
+       MOV  R4,R1
+       JNE  TRIM5                            if it exists, can it too...
+NOTRIM RT
+*

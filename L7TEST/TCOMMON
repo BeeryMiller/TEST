@@ -1,0 +1,74 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* TCOMMON  Routines shared by the L7 memory XOP test programs.
+*          COPY "L7TEST\TCOMMON" at the end of each test, before END.
+* 12.13.2026
+*
+* PRINT  BL @PRINT / DATA string   print a null-terminated string
+* PRINT2 same, string address already in R1
+* PRVAL  BL @PRVAL / DATA string   print string, R9 in hex, CR/LF
+* PRHEX  print R9 as 4 hex digits  (uses R0-R2, R6, R7)
+* GETLST R9 = entries in this task's page list (op 4, into PGLIST)
+* FREECT R9 = free pages in the system (op 0)
+* DONE   print CR/LF and exit to MDOS
+*
+* Registers R0-R3, R6-R8 and R11 are used here; tests keep their
+* own values in memory words or in R4, R5, R9, R10.
+*********************************************************************
+PRINT  MOV  *R11+,R1
+PRINT2 CLR  R2                0 = null terminated
+       LI   R0,>27            video opcode >27, write TTY
+       XOP  @VIDEO,0
+       RT
+*
+PRVAL  MOV  *R11+,R1
+       MOV  R11,R8            save return
+       BL   @PRINT2
+       BL   @PRHEX
+       LI   R1,CRLF
+       BL   @PRINT2
+       B    *R8
+*
+PRHEX  LI   R7,4              four hex digits
+PRHX1  SRC  R9,12             next nibble to the bottom
+       MOV  R9,R6
+       ANDI R6,>000F
+       MOVB @HEXDIG(R6),@CHRBUF
+       LI   R0,>27
+       LI   R1,CHRBUF
+       LI   R2,1
+       XOP  @VIDEO,0
+       DEC  R7
+       JNE  PRHX1             R9 is back to its value after 4 turns
+       RT
+*
+GETLST LI   R0,4              op 4, get memory list
+       LI   R1,PGLIST
+       LI   R2,320
+       XOP  @MEMX,0
+       MOV  R1,R9             entries used
+       RT
+*
+FREECT CLR  R0                op 0, available memory
+       XOP  @MEMX,0
+       MOV  R1,R9             free pages
+       RT
+*
+DONE   LI   R1,CRLF
+       BL   @PRINT2
+       BLWP @0                back to MDOS
+*
+VIDEO  DATA 6
+MEMX   DATA 7
+CRLF   BYTE >0D,>0A,0
+CHRBUF BYTE 0,0
+HEXDIG TEXT '0123456789ABCDEF'
+PASSM  BYTE >0D,>0A
+       TEXT 'RESULT: PASS, fixed behaviour'
+       BYTE >0D,>0A,0
+FAILM  BYTE >0D,>0A
+       TEXT 'RESULT: FAIL, the bug is present'
+       BYTE >0D,>0A,0
+MARK   TEXT 'L7TEST!!'        8 byte marker written into pages
+       EVEN
+PGLIST BSS  320               page list from op 4

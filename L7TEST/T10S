@@ -1,0 +1,191 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T10S L7 test 10: FORK and two shared groups side by side.
+*                                                       12.14.2026
+* Bug: FORK (L9\FORKS) adds 1 to the REFCNT of every shared group
+*      the child inherits. After each group it stepped one node too
+*      far (FORK44 fell into FORK49), so the node right after a group
+*      was never looked at. A second group starting there got no
+*      extra REFCNT for the child. When the child released it, the
+*      count reached 0 and the group's pages went back to the free
+*      pool while the parent still had them.
+*
+* Steps: allocate pages A, A+1, A+2; declare A as group G1 and A+1
+*        as group G2 (1 page each, side by side); FORK, and the child
+*        exits at once; wait until G1's REFCNT is back to 1; then
+*        look at G2.
+*   Buggy: G2 is gone (REFCNT not found, op 8 returns error 6).
+*   Fixed: G2 still exists with REFCNT 1 and size 1.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T10S,L7TEST\T10O,,RCO
+*        BIN\LINK L7TEST\T10L
+*********************************************************************
+WS     EQU  >F000
+*
+T10    LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @NODCNT
+       CI   R9,>FFFF
+       JNE  T10A
+       BL   @PRINT
+       DATA KNOTF
+       B    @DONE
+*
+T10A   BL   @FREECT
+       MOV  R9,@FREE0
+       BL   @GETLST
+       MOV  R9,@APAGE
+       MOV  R9,@LCUR
+       LI   R0,1              pages A, A+1, A+2
+       LI   R1,3
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T10B
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+*
+T10B   BL   @DECLR            G1 at A
+       MOV  R9,@ER05
+       JNE  T10CL
+       INC  @LCUR
+       BL   @DECLR            G2 at A+1
+       MOV  R9,@ER05
+       JNE  T10CL
+       MOV  @GTYP,@G1
+       MOV  @GTYP+2,@G2
+*
+       LI   R0,10             FORK
+       XOP  @NINE,0
+       JMP  T10P              the parent continues here
+       BLWP @0                the child starts here, and exits
+*
+T10P   MOV  R0,@ERFK
+       CI   R0,>FFFF
+       JEQ  T10CL
+       MOV  @G1,@KTYPE        G1 REFCNT 2 while the child lives
+       LI   R0,1
+       MOV  R0,@WANT
+       BL   @WAITRC           back to 1 = child gone
+       MOV  R9,@TMOUT
+       MOV  @G2,@KTYPE
+       BL   @GRPRC
+       MOV  R9,@RC2
+       LI   R0,8              size of G2
+       MOV  @G2,R1
+       XOP  @MEMX,0
+       MOV  R0,@ER08
+*
+T10CL  BL   @FREGRP
+       LI   R0,2              every page from A up
+       LI   R1,256
+       S    @APAGE,R1
+       MOV  @APAGE,R2
+       XOP  @MEMX,0
+       BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @ER05,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @G1,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @G2,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @ERFK,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @TMOUT,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @RC2,R9
+       BL   @PRVAL
+       DATA M6
+       MOV  @ER08,R9
+       BL   @PRVAL
+       DATA M7
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M8
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M9
+*
+       MOV  @ER05,R0
+       JNE  T10NR
+       C    @ERFK,@HFFFF
+       JEQ  T10IN
+       MOV  @TMOUT,R0
+       JNE  T10IN
+       C    @RC2,@H0001
+       JNE  T10BD
+       MOV  @ER08,R0
+       JNE  T10BD
+       C    @FREE0,@FREE1
+       JNE  T10BD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T10BD  BL   @PRINT
+       DATA FAILM
+       B    @DONE
+T10NR  BL   @PRINT
+       DATA NOTRUN
+       B    @DONE
+T10IN  BL   @PRINT
+       DATA INCM
+       B    @DONE
+*
+APAGE  DATA 0
+G1     DATA 0
+G2     DATA 0
+ER05   DATA >FFFF
+ERFK   DATA >FFFF
+TMOUT  DATA 0
+RC2    DATA 0
+ER08   DATA >FFFF
+FREE0  DATA 0
+FREE1  DATA 0
+HFFFF  DATA >FFFF
+H0001  DATA >0001
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 10: FORK with two shared groups side by side'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+M1     TEXT 'Op 5 declare G1, G2 (expect 0000) ..... '
+       BYTE 0
+M2     TEXT 'Type of G1 ............................ '
+       BYTE 0
+M3     TEXT 'Type of G2 ............................ '
+       BYTE 0
+M4     TEXT 'FORK, child page (not FFFF) ........... '
+       BYTE 0
+M5     TEXT 'Child exit timed out (expect 0000) .... '
+       BYTE 0
+M6     TEXT 'G2 REFCNT after child exit (0001) ..... '
+       BYTE 0
+M7     TEXT 'Op 8 on G2 (expect 0000) .............. '
+       BYTE 0
+M8     TEXT 'Free pages at start ................... '
+       BYTE 0
+M9     TEXT 'Free pages at end (expect same) ....... '
+       BYTE 0
+NOTRUN BYTE >0D,>0A
+       TEXT 'RESULT: NOT RUN, op 5 failed (see above).'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+       COPY "L7TEST\TKERNEL"
+*
+       END

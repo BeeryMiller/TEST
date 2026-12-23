@@ -1,0 +1,97 @@
+*********************************************************************
+* T6S  L9 test 6: Load Task (XOP 9 op 9) gives the child its own
+*      >E000 page                                     12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* LOADF had a debug line, MOVB @MAPPER+7,@TSKMAP+7, that set the
+* child's page 7 (>E000->FFFF) to the parent's page 7. A child
+* writing there changed the parent's memory. LOADF now gets the
+* child a page 7 of its own (memory op 1, local page 7).
+*
+* T6 maps a page of its own at >E000, writes >1234 at >E000, then
+* loads T6C. T6C writes >5555 at >E000, prints a line and ends.
+* T6 waits a few seconds and checks >E000: >1234 = PASS, >5555 =
+* the child wrote into the parent's page (FAIL).
+* Run T6 from the L9TEST folder (it loads "T6C" by relative name).
+* You should see "T6C: child ran" before the report.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L9TEST\T6S,L9TEST\T6O,,RCO
+*        BIN\LINK L9TEST\T6L
+*        BIN\ASM L9TEST\T6CS,L9TEST\T6CO,,RCO
+*        BIN\LINK L9TEST\T6CL
+*********************************************************************
+WS     EQU  >F000
+*
+T6     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R0,1              memory op 1: get local page 7
+       LI   R1,1
+       LI   R2,7
+       CLR  R3
+       XOP  @SEVEN,0
+       MOV  R0,R9
+       CLR  R10
+       BL   @CHK
+       DATA L1
+       LI   R0,3              memory op 3: map it at >E000
+       LI   R1,7
+       LI   R2,7
+       XOP  @SEVEN,0
+       MOV  R0,R9
+       CLR  R10
+       BL   @CHK
+       DATA L2
+       LI   R1,>1234
+       MOV  R1,@>E000
+*
+       LI   R2,PNAM6          physical name of T6C
+       CLR  R3
+       BL   @X9
+       DATA 8,CNAME
+       MOV  R1,R9
+       CLR  R10
+       BL   @CHK
+       DATA L3
+       BL   @X9
+       DATA 9,PNAM6           load it (R1 = length byte)
+       MOV  R0,R9
+       CLR  R10
+       BL   @CHK
+       DATA L4
+*
+       LI   R5,40             wait a few seconds for the child
+T6W    CLR  R4
+T6W1   DEC  R4
+       JNE  T6W1
+       DEC  R5
+       JNE  T6W
+*
+       BL   @CHKW
+       DATA >E000,>1234,L5
+       B    @REPORT
+*
+CNAME  TEXT 'T6C'
+       BYTE 0
+PNAM6  BYTE 80
+       BSS  81
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L9 test 6: Load Task, child page 7'
+       BYTE >0D,>0A,0
+L1     TEXT 'got local page 7 (mem op 1) '
+       BYTE 0
+L2     TEXT 'mapped it at >E000 (op 3)   '
+       BYTE 0
+L3     TEXT 'parse "T6C" (op 8) R1       '
+       BYTE 0
+L4     TEXT 'load T6C (op 9) R0          '
+       BYTE 0
+L5     TEXT 'parent >E000 still >1234    '
+       BYTE 0
+       EVEN
+*
+       COPY "L9TEST\TCOMMON"
+*
+       END

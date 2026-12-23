@@ -1,0 +1,92 @@
+*********************************************************************
+* T4S  L10 test 4: CSINT, convert string to integer (math op >10).
+*                                                    12.14.2026
+*;C+ Whole file added 12.14.2026
+*
+* Note: CSINT needs the string length in R3 (GenREF says only R2).
+*
+* Bug 1: "65536" to "65539" wrapped to 0-3 with no error (the carry
+*      of the last add was not checked).
+* Bug 2: a negative number too big for the multiply check (like
+*      "-99999") came back as >7FFF instead of >8000.
+* Bug 3: the overflow error code was 1; CFI uses 3, so CSINT now
+*      returns 3 as well.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L10TEST\T4S,L10TEST\T4O,,RCO
+*        BIN\LINK L10TEST\T4L
+*********************************************************************
+WS     EQU  >F000
+*
+T4     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R12,TAB1
+T4A    MOV  *R12+,R2          string
+       JEQ  T4Z
+       MOV  *R12+,R3          length
+       LI   R0,>10            op >10, CSINT
+       XOP  @MATH,0
+       MOV  R0,@ERR
+       MOV  R1,R9             integer
+       MOV  *R12+,R10
+       MOV  *R12+,R8
+       BL   @CHKR
+       MOV  @ERR,R9           error code
+       MOV  *R12+,R10
+       MOV  *R12+,R8
+       BL   @CHKR
+       JMP  T4A
+T4Z    B    @REPORT
+*
+* string, length, want value, label, want error, label
+*
+TAB1   DATA S1,5,>7FFF,L1,3,L2
+       DATA S2,6,>8000,L3,3,L4
+       DATA S3,5,>7FFF,L5,3,L6
+       DATA S4,5,>7FFF,L7,0,L8
+       DATA S5,6,>8000,L9,0,L10
+       DATA S6,5,-1234,L11,0,L12
+       DATA 0
+*
+S1     TEXT '65537'
+S2     TEXT '-99999'
+S3     TEXT '70000'
+S4     TEXT '32767'
+S5     TEXT '-32768'
+S6     TEXT '-1234'
+       EVEN
+ERR    DATA 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L10 test 4: CSINT string to integer'
+       BYTE >0D,>0A,0
+L1     TEXT '"65537" = >7FFF              '
+       BYTE 0
+L2     TEXT '"65537" error 3              '
+       BYTE 0
+L3     TEXT '"-99999" = >8000             '
+       BYTE 0
+L4     TEXT '"-99999" error 3             '
+       BYTE 0
+L5     TEXT '"70000" = >7FFF (was ok)     '
+       BYTE 0
+L6     TEXT '"70000" error 3 (was 1)      '
+       BYTE 0
+L7     TEXT '"32767" = >7FFF (was ok)     '
+       BYTE 0
+L8     TEXT '"32767" error 0              '
+       BYTE 0
+L9     TEXT '"-32768" = >8000 (was ok)    '
+       BYTE 0
+L10    TEXT '"-32768" error 0             '
+       BYTE 0
+L11    TEXT '"-1234" = -1234 (was ok)     '
+       BYTE 0
+L12    TEXT '"-1234" error 0              '
+       BYTE 0
+       EVEN
+*
+       COPY "L10TEST\TCOMMON"
+*
+       END

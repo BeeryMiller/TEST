@@ -1,0 +1,273 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T5S  L7 test 5: op 2 when the node table is empty.  12.13.2026
+*
+* Bug: op 2 marked the task's node unused BEFORE calling FRESUB.
+*      FRESUB needs a free node to put the page on the free list.
+*      With no free node it returned error 8, and the page belonged
+*      to nobody: it was gone until MDOS was rebooted.
+*
+* The table has 480 nodes for all tasks and the free list, so this
+* test uses up the free nodes on purpose: it allocates one page at
+* virtual page K, where every page below K that the task does not
+* own costs a padding node. A binary search finds the largest K
+* that still works. After that allocation exactly one node is free
+* (op 1 hands back the free-list node of the page it took), so the
+* test frees one more page S that sits below K: FRESUB takes the
+* last node and S stays in the list as a hole. Op 2 on page K then
+* runs with an empty table.
+*
+*   Buggy: op 2 returns 8, the task's list no longer holds page K,
+*          and the free page count shows the page is lost.
+*   Fixed: op 2 returns 8 and the page stays with the task; it is
+*          freed normally once nodes are available again.
+*
+* A shared group made at the start holds three nodes in reserve.
+* Releasing it at the end gives nodes back so the test can clean up.
+*
+* On a fixed MDOS one task can only use 256 virtual pages. If the
+* other tasks and the free list hold too few nodes, the table
+* cannot be emptied and the test reports "not reachable".
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T5S,L7TEST\T5O,,RCO
+*        BIN\LINK L7TEST\T5L
+*********************************************************************
+WS     EQU  >F000
+*
+T5     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @FREECT
+       MOV  R9,@FREE0
+       BL   @GETLST
+       MOV  R9,@APAGE
+*
+* page A becomes a 1 page shared group (the reserve), page S = A+1
+* is spent later to use up the last free node
+*
+       LI   R0,1
+       LI   R1,2
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T5A
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+*
+T5A    LI   R4,>00E7
+T5B    LI   R0,5
+       LI   R1,1
+       MOV  @APAGE,R2
+       MOV  R4,R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T5D
+       CI   R0,5
+       JNE  T5C
+       DEC  R4
+       CI   R4,>00E0
+       JHE  T5B
+T5C    BL   @PRVAL
+       DATA EOP5
+       B    @DONE
+T5D    MOV  R4,@TYPE
+*
+* binary search: LO always works, HI never works
+*
+       MOV  @APAGE,R0
+       INC  R0
+       MOV  R0,@SPAGE
+       INC  R0
+       MOV  R0,@LO
+       LI   R0,1024
+       MOV  R0,@HI
+*
+T5L1   MOV  @HI,R0
+       S    @LO,R0
+       CI   R0,1
+       JLE  T5L3              HI-LO = 1, LO is the answer
+       MOV  @LO,R0
+       A    @HI,R0
+       SRL  R0,1
+       MOV  R0,@K             K = middle
+       LI   R0,1              try one page at K
+       LI   R1,1
+       MOV  @K,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R0
+       JEQ  T5L2
+       MOV  @K,@HI            allocation failed
+       JMP  T5L1
+T5L2   LI   R0,2              it worked, give it back
+       LI   R1,1
+       MOV  @K,R2
+       XOP  @MEMX,0
+       MOV  @K,@LO
+       JMP  T5L1
+*
+* final run at the largest K: allocate K, spend the last node on S,
+* then release K with the table empty
+*
+T5L3   MOV  @LO,@K
+       CLR  @RK2
+       LI   R0,1
+       LI   R1,1
+       MOV  @K,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,@RK1
+       JNE  T5EV
+       LI   R0,2              free S (takes the last free node)
+       LI   R1,1
+       MOV  @SPAGE,R2
+       XOP  @MEMX,0
+       MOV  R0,@RS
+       BL   @FREECT
+       MOV  R9,@F1
+       LI   R0,2              the call under test
+       LI   R1,1
+       MOV  @K,R2
+       XOP  @MEMX,0
+       MOV  R0,@RK2
+*
+* evaluate
+*
+T5EV   BL   @FREECT
+       MOV  R9,@F2
+       BL   @GETLST
+       MOV  R9,@LEN
+       CLR  @KEPT             is page K still in the task's list?
+       C    R9,@K
+       JLE  T5E1
+       MOV  @K,R5
+       CB   @PGLIST(R5),@HFF
+       JEQ  T5E1
+       SETO @KEPT
+*
+* clean up: release the reserve group, then page K if kept
+*
+T5E1   LI   R0,6
+       MOV  @TYPE,R1
+       XOP  @MEMX,0
+       MOV  @KEPT,R0
+       JEQ  T5E2
+       LI   R0,2
+       LI   R1,1
+       MOV  @K,R2
+       XOP  @MEMX,0
+       MOV  R0,@RK3
+T5E2   BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @K,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @RK1,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @RS,R9
+       BL   @PRVAL
+       DATA M10
+       MOV  @RK2,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @F1,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @F2,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @KEPT,R9
+       BL   @PRVAL
+       DATA M6
+       MOV  @RK3,R9
+       BL   @PRVAL
+       DATA M7
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M8
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M9
+*
+       MOV  @RK2,R0
+       CI   R0,8
+       JEQ  T5V1
+       BL   @PRINT            op 2 worked: table never emptied
+       DATA NOTR
+       B    @DONE
+T5V1   MOV  @KEPT,R0
+       JEQ  T5BAD
+       MOV  @RK3,R0
+       JNE  T5BAD
+       C    @FREE0,@FREE1
+       JNE  T5BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T5BAD  BL   @PRINT
+       DATA FAILM
+       B    @DONE
+*
+*
+FREE0  DATA 0
+FREE1  DATA 0
+APAGE  DATA 0
+TYPE   DATA 0
+LO     DATA 0
+HI     DATA 0
+K      DATA 0
+RK1    DATA 0
+RS     DATA 0
+SPAGE  DATA 0
+RK2    DATA 0
+RK3    DATA 0
+F1     DATA 0
+F2     DATA 0
+LEN    DATA 0
+KEPT   DATA 0
+HFF    BYTE >FF
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 5: op 2 with no free nodes'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+EOP5   TEXT 'Op 5 failed (types >E0->E7 in use?), error '
+       BYTE 0
+M1     TEXT 'Largest page K that could be allocated .. '
+       BYTE 0
+M2     TEXT 'Op 1 at K error (expect 0000) ........... '
+       BYTE 0
+M3     TEXT 'Op 2 at K error (0008 = table empty) .... '
+       BYTE 0
+M4     TEXT 'Free pages after op 1 ................... '
+       BYTE 0
+M5     TEXT 'Free pages after op 2 ................... '
+       BYTE 0
+M6     TEXT 'Page K still owned by task (expect FFFF)  '
+       BYTE 0
+M7     TEXT 'Op 2 at K after clean-up (expect 0000) .. '
+       BYTE 0
+M8     TEXT 'Free pages at start ..................... '
+       BYTE 0
+M9     TEXT 'Free pages at end (expect same) ......... '
+       BYTE 0
+M10    TEXT 'Op 2 at S, spends last node (0000) ..... '
+       BYTE 0
+NOTR   BYTE >0D,>0A
+       TEXT 'RESULT: NOT REACHABLE, the node table could not be'
+       BYTE >0D,>0A
+       TEXT 'emptied from one task, so op 2 never ran out of nodes.'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+*
+       END

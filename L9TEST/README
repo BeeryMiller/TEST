@@ -1,0 +1,68 @@
+L9TEST  Test programs for the L9 utility XOP (XOP 9) fixes
+                                                       12.14.2026
+=================================================================
+
+Build from the MDOS folder (or run L9TEST\BUILD):
+  BIN\ASM L9TEST\TnS,L9TEST\TnO,,RCO
+  BIN\LINK L9TEST\TnL
+Run:  L9TEST\Tn
+
+Each program prints one line per check:
+  <what was checked> got xxxx want yyyy      (<-- BAD if different)
+then RESULT: PASS (fixed behaviour) or RESULT: FAIL (bug present).
+The list stops for a key after each 18 lines. Status checks show
+>2000 for EQ and >0000 for NE. Lines marked (was ok) or (ok) pass
+on the old MDOS too. Run each test on the old MDOS (expect FAIL)
+and the new one (PASS). Every test COPYs L9TEST\TCOMMON.
+
+T2 and T4 change the clock. They save the time and date first and
+set them back at the end (a few seconds are lost). If a test is
+stopped early, set the clock again with TIME and DATE.
+
+T1  Parse Filename (op 8). Fix 1: a parse error (name ":ABC..")
+    must not write a zero byte at an address made of two name
+    characters (the test points them at its own SENT byte), and
+    the output length byte must be set to 0. Fix 6: a name that
+    crosses >2000 must return R0 = >2003 (was >0003); the test
+    image is padded past >2000 so LOADF loads and maps page 1. Fix 7: "DSK1.ABC" in a
+    buffer of size 8 is no error; size 0 gives an error and does
+    not write past the buffer.
+T2  Set Time / Set Date (ops 2, 5), fix 2: "12:30", "9:5",
+    "1:2:3", "12/14" and "7-4-6" with a non-space byte right after
+    the string must be accepted and read back right; the byte
+    after the string must be unchanged; "7-4-6" followed by "9"
+    must give year 06 (old code took 69). Also checks Read Time /
+    Read Date (ops 1, 4, now through MAPBUF): length byte 8, text,
+    null; day of week (op 7) after Set Date; Feb 29 rules.
+T3  Julian Date (op 6), fix 3: 7-17..29-2016 (was 65536 too
+    small), 11-5-1926 and 4-10-2106 (65536 too big), plus dates
+    that were right. Opcode 11 must still return R0 = >FFFF.
+T4  Validate Time (op 0), fix 5: hours 24 and 29 invalid, 19, 20
+    and 23 valid. Validate Date (op 3), fix 4: 04-31-26 and
+    02-29-26 invalid (clock registers written directly, with the
+    weekday the old code expects), 04-30-26 and 02-29-28 valid.
+
+T5  Load Task (op 9) with a 120-char name: must return error 2
+    (bad name) before anything is copied (old code copied it over
+    the new task's header and then failed with error 4).
+T6  Load Task (op 9) child page 7: T6 maps its own page at >E000
+    and writes >1234, loads T6C (which writes >5555 at >E000 and
+    prints "T6C: child ran"), waits a few seconds, and checks its
+    >E000 is still >1234. Run T6 from the L9TEST folder.
+Not testable here: the task-table full check (needs about 128
+tasks at once) in LOADF and FORK.
+
+Changed sources (backups in CLI_BACKUP):
+  L9\PARSEFS   ERRSYN (fix 1), ENDPAR (fix 6), FPLP1 (fix 7)
+  L9\GENERALS  JULIAN (fix 3), PARSET (fix 2), CDATE (fix 4 and
+               Feb 29), CTIME (fix 5), new MAPBUF shared by ops
+               1, 2, 4, 5; dead code removed in OS#GEN and STRDAT
+  L7\MBUFS     node pool 480 -> 464 (64 bytes for P_MEM)
+  L9\LOADF2S   own page 7 for the child (debug line removed), name
+               capped at 96 chars, task-table full check (error 1)
+  L9\FORKS     task-table full check (R0 = -1)
+Backups: GENERALS/PARSEFS.20261214 (originals), .20261214b/c/d
+(between rounds), MBUFS.20261214.
+
+Size: P_MEM (BLOCK >2000,>4000) has an estimated ~66 bytes free
+after all changes (LOADF2 +32, FORK +10). Check NODEND < >4000 in the link map.

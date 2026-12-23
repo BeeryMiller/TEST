@@ -1,0 +1,186 @@
+*********************************************************************
+* TCOMMON  Routines shared by the L10 math XOP tests.
+*          COPY "L10TEST\TCOMMON" at the end of each test, before END.
+*;C+ Whole file added 12.14.2026
+*
+* START  BL @START / DATA title   print title, clear the log
+* CHK    BL @CHK / DATA label     log R9 (got) against R10 (want);
+*                                 a difference counts as a failure
+* FTAB   BL @FTAB / DATA table    run math calls from a table:
+*        entry = op, R2 value, R3 value, want address, words to
+*        compare, label; op >FFFF ends the table. R1 = RES for
+*        each call. After each call R0, R1, R2 are kept in
+*        LASTER, LASTR1, LASTR2; RES is then compared with the
+*        wanted float (first word that differs is logged).
+* REPORT print the log (waits for a key after each 18 lines),
+*        then RESULT: PASS or RESULT: FAIL, and exit to MDOS
+* PRINT  BL @PRINT / DATA string   print a null-terminated string
+* PRINT2 same, string address already in R1
+* PRHEX  print R9 as 4 hex digits
+* DONE   print CR/LF and exit to MDOS
+*
+* Registers R0-R8 and R11 may be changed by any of these.
+* FTAB also uses R12. Tests keep their own values in memory.
+*********************************************************************
+START  MOV  *R11+,@TITLEP
+       MOV  R11,@SAVR11
+       CLR  @LOGN
+       CLR  @NFAIL
+       MOV  @TITLEP,R1
+       BL   @PRINT2
+       MOV  @SAVR11,R11
+       RT
+*
+CHK    MOV  *R11+,R8          label
+CHKR   MOV  @LOGN,R1          (enter here with the label in R8)
+       CI   R1,LOGMAX
+       JHE  CHK9              log full: still count failures
+       SLA  R1,1
+       MOV  R1,R2
+       SLA  R1,1
+       A    R2,R1             R1 = entry * 6
+       MOV  R8,@LOGBUF(R1)
+       MOV  R9,@LOGBUF+2(R1)
+       MOV  R10,@LOGBUF+4(R1)
+       INC  @LOGN
+CHK9   C    R9,R10
+       JEQ  CHK8
+       INC  @NFAIL
+CHK8   RT
+*
+FTAB   MOV  *R11+,R12         table
+       MOV  R11,@TRET
+FTB1   MOV  *R12+,R0          op
+       JLT  FTB9
+       LI   R1,RES
+       MOV  *R12+,R2
+       MOV  *R12+,R3
+       XOP  @MATH,0
+       MOV  R0,@LASTER
+       MOV  R1,@LASTR1
+       MOV  R2,@LASTR2
+       LI   R1,RES
+       MOV  *R12+,R2          wanted float
+       MOV  *R12+,R3          words to compare
+       MOV  *R12+,R8          label
+       MOV  *R1,R9
+       MOV  *R2,R10
+FTB2   C    *R1+,*R2+
+       JNE  FTB3              first word that differs
+       DEC  R3
+       JNE  FTB2
+       JMP  FTB4              all equal: log word 0
+FTB3   DECT R1
+       DECT R2
+       MOV  *R1,R9
+       MOV  *R2,R10
+FTB4   BL   @CHKR
+       JMP  FTB1
+FTB9   MOV  @TRET,R11
+       RT
+*
+REPORT MOV  @TITLEP,R1
+       BL   @PRINT2
+       CLR  R5                entry number
+       CLR  R4                entry offset
+       LI   R3,19             entries left on this screen + 1
+REP1   C    R5,@LOGN
+       JHE  REP9
+       DEC  R3                screen full?
+       JNE  REP3
+       LI   R1,MMORE          yes: wait for a key
+       BL   @PRINT2
+REPK   LI   R0,5              keyboard op, mode 5
+       XOP  @KEYX,0
+       JNE  REPK              EQ = a new key
+       LI   R1,CRLF
+       BL   @PRINT2
+       LI   R3,18
+REP3   MOV  @LOGBUF(R4),R1
+       BL   @PRINT2
+       LI   R1,MGOT
+       BL   @PRINT2
+       MOV  @LOGBUF+2(R4),R9
+       BL   @PRHEX
+       LI   R1,MWANT
+       BL   @PRINT2
+       MOV  @LOGBUF+4(R4),R9
+       BL   @PRHEX
+       C    @LOGBUF+2(R4),@LOGBUF+4(R4)
+       JEQ  REP2
+       LI   R1,MBAD
+       BL   @PRINT2
+REP2   LI   R1,CRLF
+       BL   @PRINT2
+       INC  R5
+       AI   R4,6
+       JMP  REP1
+REP9   MOV  @NFAIL,R9
+       JNE  REPF
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+REPF   BL   @PRINT
+       DATA FAILM
+       LI   R1,MFAILN
+       BL   @PRINT2
+       BL   @PRHEX
+       B    @DONE
+*
+PRINT  MOV  *R11+,R1
+PRINT2 CLR  R2                0 = null terminated
+       LI   R0,>27            video op >27, WriteTTY
+       XOP  @VIDEO,0
+       RT
+*
+PRHEX  LI   R7,4              four hex digits
+PRHX1  SRC  R9,12             next nibble to the bottom
+       MOV  R9,R6
+       ANDI R6,>000F
+       MOVB @HEXDIG(R6),@CHRBUF
+       LI   R0,>27
+       LI   R1,CHRBUF
+       LI   R2,1
+       XOP  @VIDEO,0
+       DEC  R7
+       JNE  PRHX1             R9 is back to its value after 4 turns
+       RT
+*
+DONE   LI   R1,CRLF
+       BL   @PRINT2
+       BLWP @0                back to MDOS
+*
+RES    DATA 0,0,0,0           float result of each FTAB call
+LASTER DATA 0                 R0 (error code) after the last call
+LASTR1 DATA 0                 R1 after the last call
+LASTR2 DATA 0                 R2 after the last call
+MATH   DATA 10
+VIDEO  DATA 6
+KEYX   DATA 5
+TRET   DATA 0
+TITLEP DATA 0
+SAVR11 DATA 0
+LOGN   DATA 0
+NFAIL  DATA 0
+LOGMAX EQU  60
+LOGBUF BSS  360
+CRLF   BYTE >0D,>0A,0
+CHRBUF BYTE 0,0
+HEXDIG TEXT '0123456789ABCDEF'
+MGOT   TEXT ' got '
+       BYTE 0
+MWANT  TEXT ' want '
+       BYTE 0
+MMORE  TEXT '-- more: press a key --'
+       BYTE 0
+MBAD   TEXT '  <-- BAD'
+       BYTE 0
+MFAILN TEXT 'Checks that failed: '
+       BYTE 0
+PASSM  BYTE >0D,>0A
+       TEXT 'RESULT: PASS, fixed behaviour'
+       BYTE >0D,>0A,0
+FAILM  BYTE >0D,>0A
+       TEXT 'RESULT: FAIL, the bug is present'
+       BYTE >0D,>0A,0
+       EVEN

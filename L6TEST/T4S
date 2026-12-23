@@ -1,0 +1,243 @@
+*********************************************************************
+* T4S  L6 test 4: HBlockMove / LBlockMove fill (video ops >12, >14)
+*      in graphics 4 (mode 6).                       12.14.2026
+*
+* Bug: BMCFIL in VX0F15S (the 10.18.2022 change) worked the fill
+*      width/height out from the destination corner minus the
+*      direction bits, so the area left behind by a move was filled
+*      in the wrong place and size. The fill now covers exactly the
+*      part of the source block that the destination does not cover
+*      (one or two rectangles that do not overlap), in every
+*      direction, and the whole source when the blocks are apart.
+*
+* Steps: mode 6. Draw 32x16 blocks of color 5 with SetVectorColor
+*        lines, move each one (fill color 2) and read pixels with
+*        GetPixelColor. Moves: right+down, left+up, right+up,
+*        left+down, and one far away. Then an LBlockMove with logic
+*        EOR (fill color 2 on color 5 gives 7): the corner of the
+*        area left behind must be 7, not 5 (filled twice) or 2.
+*
+* Build from the MDOS folder:
+*        BIN\ASM L6TEST\T4S,L6TEST\T4O,,RCO
+*        BIN\LINK L6TEST\T4L
+*********************************************************************
+WS     EQU  >F000
+*
+T4     LWPI WS
+       BL   @START
+       DATA TITLE
+       LI   R1,6              graphics 4
+       BL   @SETMOD
+       LI   R1,250
+       LI   R2,200
+       BL   @GETPX
+       MOV  R9,@BG            background color
+*
+       LI   R12,MOVES
+T4A    MOV  *R12+,@SX         source X
+       JLT  T4B
+       MOV  *R12+,@SY
+       MOV  *R12+,@DX
+       MOV  *R12+,@DY
+       MOV  *R12+,@NW
+       MOV  *R12+,@NH
+       MOV  *R12+,@OP
+       MOV  *R12+,@CLR7
+       BL   @BLOCK
+       JMP  T4A
+T4B    BL   @PXTAB
+       DATA PTAB
+       B    @REPORT
+*
+* draw the block @SX,@SY (@NW x @NH, color 5), then move it
+*
+BLOCK  MOV  R11,@BRET
+       MOV  R12,@BSAV
+       MOV  @SY,R12
+       MOV  @NH,@CNT
+BLK1   LI   R0,>10            op >10, SetVectorColor
+       MOV  @SX,R1
+       MOV  R12,R2
+       MOV  R1,R3
+       A    @NW,R3
+       DEC  R3
+       MOV  R12,R4
+       LI   R5,>0500          color 5
+       CLR  R6                IMP
+       XOP  @VIDEO,0
+       INC  R12
+       DEC  @CNT
+       JNE  BLK1
+       MOV  @OP,R0            >12 or >14
+       MOV  @SY,R1            source row (Y)
+       MOV  @SX,R2            source column (X)
+       MOV  @DY,R3
+       MOV  @DX,R4
+       MOV  @NH,R5
+       MOV  @NW,R6
+       MOV  @CLR7,R7
+       XOP  @VIDEO,0
+       MOV  @BSAV,R12
+       MOV  @BRET,R11
+       RT
+*
+* source X, Y, destination X, Y, width, height, op, R7 (logic, color)
+*
+MOVES  DATA 40,40,48,44,32,16,>12,>0002      A right 8, down 4
+       DATA 140,40,132,36,32,16,>12,>0002    B left 8, up 4
+       DATA 40,100,48,96,32,16,>12,>0002     C right 8, up 4
+       DATA 140,100,132,104,32,16,>12,>0002  D left 8, down 4
+       DATA 40,150,100,150,32,16,>12,>0002   E far right
+       DATA 200,40,204,44,16,16,>14,>0302    F EOR, right 4 down 4
+       DATA >FFFF
+*
+* X, Y, wanted color (>FFFF = background), label
+*
+PTAB   DATA 41,41,2,A1
+       DATA 44,50,2,A2
+       DATA 60,42,2,A3
+       DATA 70,43,2,A4
+       DATA 50,46,5,A5
+       DATA 79,59,5,A6
+       DATA 80,50,>FFFF,A7
+       DATA 39,50,>FFFF,A8
+       DATA 60,39,>FFFF,A9
+       DATA 170,41,2,B1
+       DATA 164,50,2,B2
+       DATA 141,53,2,B3
+       DATA 171,55,2,B4
+       DATA 150,45,5,B5
+       DATA 132,36,5,B6
+       DATA 131,40,>FFFF,B7
+       DATA 172,45,>FFFF,B8
+       DATA 150,56,>FFFF,B9
+       DATA 40,100,2,C1
+       DATA 46,111,2,C2
+       DATA 60,113,2,C3
+       DATA 71,115,2,C4
+       DATA 50,98,5,C5
+       DATA 79,111,5,C6
+       DATA 60,116,>FFFF,C7
+       DATA 80,100,>FFFF,C8
+       DATA 140,100,2,D1
+       DATA 171,103,2,D2
+       DATA 166,110,2,D3
+       DATA 170,115,2,D4
+       DATA 133,105,5,D5
+       DATA 163,119,5,D6
+       DATA 150,99,>FFFF,D7
+       DATA 172,110,>FFFF,D8
+       DATA 40,150,2,E1
+       DATA 71,165,2,E2
+       DATA 100,150,5,E3
+       DATA 131,165,5,E4
+       DATA 80,155,>FFFF,E5
+       DATA 201,41,7,F1
+       DATA 201,50,7,F2
+       DATA 210,41,7,F3
+       DATA >FFFF
+*
+SX     DATA 0
+SY     DATA 0
+DX     DATA 0
+DY     DATA 0
+NW     DATA 0
+NH     DATA 0
+OP     DATA 0
+CLR7   DATA 0
+CNT    DATA 0
+BRET   DATA 0
+BSAV   DATA 0
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L6 test 4: block move fill (ops >12, >14), mode 6'
+       BYTE >0D,>0A,0
+A1     TEXT 'A right+down: left behind, corner  '
+       BYTE 0
+A2     TEXT 'A right+down: left behind, left    '
+       BYTE 0
+A3     TEXT 'A right+down: left behind, top     '
+       BYTE 0
+A4     TEXT 'A right+down: left behind, top end '
+       BYTE 0
+A5     TEXT 'A right+down: moved block          '
+       BYTE 0
+A6     TEXT 'A right+down: moved block corner   '
+       BYTE 0
+A7     TEXT 'A right+down: outside, right       '
+       BYTE 0
+A8     TEXT 'A right+down: outside, left        '
+       BYTE 0
+A9     TEXT 'A right+down: outside, above       '
+       BYTE 0
+B1     TEXT 'B left+up: left behind, right      '
+       BYTE 0
+B2     TEXT 'B left+up: left behind, right 2    '
+       BYTE 0
+B3     TEXT 'B left+up: left behind, bottom     '
+       BYTE 0
+B4     TEXT 'B left+up: left behind, corner     '
+       BYTE 0
+B5     TEXT 'B left+up: moved block             '
+       BYTE 0
+B6     TEXT 'B left+up: moved block corner      '
+       BYTE 0
+B7     TEXT 'B left+up: outside, left           '
+       BYTE 0
+B8     TEXT 'B left+up: outside, right          '
+       BYTE 0
+B9     TEXT 'B left+up: outside, below          '
+       BYTE 0
+C1     TEXT 'C right+up: left behind, corner    '
+       BYTE 0
+C2     TEXT 'C right+up: left behind, left      '
+       BYTE 0
+C3     TEXT 'C right+up: left behind, bottom    '
+       BYTE 0
+C4     TEXT 'C right+up: left behind, bottom end'
+       BYTE 0
+C5     TEXT 'C right+up: moved block            '
+       BYTE 0
+C6     TEXT 'C right+up: moved block corner     '
+       BYTE 0
+C7     TEXT 'C right+up: outside, below         '
+       BYTE 0
+C8     TEXT 'C right+up: outside, right         '
+       BYTE 0
+D1     TEXT 'D left+down: left behind, corner   '
+       BYTE 0
+D2     TEXT 'D left+down: left behind, top end  '
+       BYTE 0
+D3     TEXT 'D left+down: left behind, right    '
+       BYTE 0
+D4     TEXT 'D left+down: left behind, right end'
+       BYTE 0
+D5     TEXT 'D left+down: moved block           '
+       BYTE 0
+D6     TEXT 'D left+down: moved block corner    '
+       BYTE 0
+D7     TEXT 'D left+down: outside, above        '
+       BYTE 0
+D8     TEXT 'D left+down: outside, right        '
+       BYTE 0
+E1     TEXT 'E apart: source filled, corner     '
+       BYTE 0
+E2     TEXT 'E apart: source filled, far corner '
+       BYTE 0
+E3     TEXT 'E apart: moved block               '
+       BYTE 0
+E4     TEXT 'E apart: moved block corner        '
+       BYTE 0
+E5     TEXT 'E apart: between the blocks        '
+       BYTE 0
+F1     TEXT 'F EOR: corner filled once (7)      '
+       BYTE 0
+F2     TEXT 'F EOR: left strip (7)              '
+       BYTE 0
+F3     TEXT 'F EOR: top strip (7)               '
+       BYTE 0
+       EVEN
+*
+       COPY "L6TEST\TCOMMON"
+*
+       END

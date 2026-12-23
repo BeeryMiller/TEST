@@ -1,0 +1,140 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T6S  L7 test 6: op 2 on a page mapped in window 1.  12.13.2026
+*
+* Bug: op 2 removes a freed page from the task's windows by setting
+*      its TSKMAP entry to >FF, but the XOP return path loads windows
+*      0 and 1 from SYSREG, not TSKMAP. Op 3 copies TSKMAP+1 into
+*      SYSREG+1 for this reason ("fix page 1 problem"); op 2 did
+*      not. A page freed while mapped at >2000 stayed mapped there,
+*      so the task could still read and write a page that now
+*      belongs to the free pool.
+*
+* Steps: allocate page A, map it in window 1 (>2000), write a
+*        marker, free A with op 2, then look at >2000 again.
+*   Buggy: the marker is still visible and window 1 still holds A.
+*   Fixed: window 1 holds >FF and the marker is gone.
+*
+* This program must stay below >2000 (it is well under 8K).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T6S,L7TEST\T6O,,RCO
+*        BIN\LINK L7TEST\T6L
+*********************************************************************
+WS     EQU  >F000
+*
+T6     LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @GETLST
+       MOV  R9,@APAGE
+       MOVB @>F111,@OLDW1+1   window 1 page before the test
+*
+       LI   R0,1
+       LI   R1,1
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T6A
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+*
+T6A    LI   R0,3              map A in window 1
+       MOV  @APAGE,R1
+       LI   R2,1
+       XOP  @MEMX,0
+       MOV  R0,@ER03
+       JNE  T6RPT
+       MOVB @>F111,@MAPW1+1   window 1 page with A mapped
+       LI   R1,MARK
+       LI   R2,>2000
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+       MOV  *R1+,*R2+
+*
+       LI   R0,2              free A while it is in window 1
+       LI   R1,1
+       MOV  @APAGE,R2
+       XOP  @MEMX,0
+       MOV  R0,@ER02
+       MOVB @>F111,@NEWW1+1   window 1 page after op 2
+*
+       CLR  @STALE            is the marker still readable?
+       LI   R1,MARK
+       LI   R2,>2000
+       C    *R1+,*R2+
+       JNE  T6RPT
+       C    *R1+,*R2+
+       JNE  T6RPT
+       C    *R1+,*R2+
+       JNE  T6RPT
+       C    *R1+,*R2+
+       JNE  T6RPT
+       SETO @STALE
+*
+T6RPT  MOV  @OLDW1,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @ER03,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @MAPW1,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @ER02,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @NEWW1,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @STALE,R9
+       BL   @PRVAL
+       DATA M6
+*
+       MOV  @ER03,R0
+       JNE  T6BAD
+       MOV  @STALE,R0
+       JNE  T6BAD
+       C    @NEWW1,@HFF
+       JNE  T6BAD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T6BAD  BL   @PRINT
+       DATA FAILM
+       B    @DONE
+*
+APAGE  DATA 0
+OLDW1  DATA 0
+MAPW1  DATA 0
+NEWW1  DATA 0
+ER03    DATA 0
+ER02    DATA 0
+STALE  DATA 0
+HFF    DATA >00FF
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 6: op 2 on a page mapped in window 1'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+M1     TEXT 'Window 1 page at start .............. '
+       BYTE 0
+M2     TEXT 'Op 3 map A in window 1 (expect 0000)  '
+       BYTE 0
+M3     TEXT 'Window 1 page with A mapped ......... '
+       BYTE 0
+M4     TEXT 'Op 2 free A (expect 0000) ........... '
+       BYTE 0
+M5     TEXT 'Window 1 page after op 2 (expect 00FF) '
+       BYTE 0
+M6     TEXT 'Marker still at >2000 (expect 0000) . '
+       BYTE 0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+*
+       END

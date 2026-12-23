@@ -1,0 +1,298 @@
+*********************************************************************
+;C+ Whole file added by Claude 12.14.2026: every line in it is new.
+* T11S L7 test 11: FORK runs out of nodes while it copies the list.
+*                                                       12.14.2026
+* Bug: when FORK (L9\FORKS) runs out of nodes, FORK80 hands the
+*      child's pages back and returns an error. It had two faults:
+*      - it called op >0B for every node, so the page byte of a
+*        hole (>FF) or of a shared page went into the free pool;
+*      - it called op >0B before op >0C, and as no node was free the
+*        first op >0B (the child's header page) failed: that page
+*        was lost until MDOS was rebooted.
+*
+* Steps: pages A, A+1, A+2; A is a shared mailbox page at >4000.
+*        A helper child (see SINK in TKERNEL) holds most of the free
+*        nodes and waits at the mailbox. The parent makes holes at
+*        A+3..A+5 (by allocating A+6), and uses up free nodes with
+*        one high page K (and 1 page groups only if needed) until
+*        exactly 2 are free, then calls FORK. FORK copies two of the
+*        shared or hole nodes with the last two nodes and fails on
+*        the next one. Then the helper is told to exit.
+*   Buggy: free pages go up (the header page is lost, but >FF and
+*          the mailbox page are added) and page >FF is in the free
+*          page list.
+*   Fixed: FORK returns >FFFF and free pages and free nodes are the
+*          same as before the call.
+*
+* WARNING: on a buggy MDOS this test leaves page >FF in the free
+* page list. Reboot straight after it, before running anything else.
+*
+* This program must stay below >2000 (it is well under 8K).
+*
+* Build from the MDOS folder:
+*        BIN\ASM L7TEST\T11S,L7TEST\T11O,,RCO
+*        BIN\LINK L7TEST\T11L
+*********************************************************************
+WS     EQU  >F000
+*
+T11    LWPI WS
+       BL   @PRINT
+       DATA TITLE
+       BL   @NODCNT
+       CI   R9,>FFFF
+       JNE  T11A
+       BL   @PRINT
+       DATA KNOTF
+       B    @DONE
+*
+T11A   BL   @FREECT
+       MOV  R9,@FREE0
+       BL   @GETLST
+       MOV  R9,@APAGE
+       MOV  R9,@LCUR
+       LI   R0,1              pages A, A+1, A+2
+       LI   R1,3
+       MOV  @APAGE,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,R9
+       JEQ  T11B
+       BL   @PRVAL
+       DATA EOP1
+       B    @DONE
+T11X   B    @T11CL             (early errors: T11CL is out of jump range)
+*
+T11B   BL   @DECLR            A is the mailbox group
+       MOV  R9,@ER05
+       JNE  T11X
+       MOV  @GTYP,@MTYPE
+       LI   R0,3              map it at >4000
+       MOV  @APAGE,R1
+       LI   R2,2
+       XOP  @MEMX,0
+       MOV  R0,@ER03
+       JNE  T11X
+       CLR  @>4000
+*
+       BL   @PRINT
+       DATA MS1
+       MOV  @APAGE,R0         a helper child holds most free nodes
+       AI   R0,3
+       MOV  R0,@LCUR
+       BL   @SINK
+       MOV  R9,@ERSK
+       CI   R9,>FFFF
+       JEQ  T11CL             fork failed, no helper
+       MOV  @SNKP,@PHI
+*
+       BL   @PRINT
+       DATA MS2
+       LI   R0,1              page A+6, holes at A+3..A+5
+       LI   R1,1
+       MOV  @APAGE,R2
+       AI   R2,6
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,@ER1H
+       JNE  T11CL
+       MOV  @APAGE,R0         use up free nodes down to 2
+       AI   R0,7
+       MOV  R0,@LCUR
+       LI   R0,257            K = LCUR + free - 2 must be <= 255
+       MOV  R0,@RLIM
+       BL   @RESRV
+       MOV  R9,@ERRS
+       JNE  T11CL
+       MOV  @NFREE,R0
+       CI   R0,2
+       JL   T11CL             too few already, can't set up
+       A    @LCUR,R0
+       DECT R0
+       MOV  R0,@K
+       LI   R0,1              one page at K, padding leaves 2 nodes
+       LI   R1,1
+       MOV  @K,R2
+       CLR  R3
+       XOP  @MEMX,0
+       MOV  R0,@ER1K
+       JNE  T11CL
+       BL   @NODCNT
+       MOV  R9,@NBEF
+       CI   R9,2
+       JNE  T11CL
+       MOV  @NGRP,@NGRPM
+*
+       BL   @FREECT
+       MOV  R9,@FBEF
+       LI   R0,10             FORK, should fail with no nodes
+       XOP  @NINE,0
+       JMP  T11P              the parent continues here
+       BLWP @0                a child (fork worked) exits at once
+T11P   MOV  R0,@ERFK
+       BL   @NODCNT
+       MOV  R9,@NAFT
+       BL   @FREECT
+       MOV  R9,@FAFT
+       BL   @FFFREE
+       MOV  R9,@NFF
+*
+T11CL  C    @ERSK,@HFFFF      is the helper child running?
+       JEQ  T11CL2
+       BL   @PRINT
+       DATA MS3
+       MOV  @GOVAL,@>4000     let it exit
+       MOV  @MTYPE,@KTYPE
+       LI   R0,1
+       MOV  R0,@WANT
+       BL   @WAITRC
+       MOV  R9,@TMOUT
+T11CL2 BL   @FREGRP
+       LI   R0,2              every page from A up
+       LI   R1,256
+       S    @APAGE,R1
+       MOV  @APAGE,R2
+       XOP  @MEMX,0
+       BL   @FREECT
+       MOV  R9,@FREE1
+*
+* report
+*
+       MOV  @ERSK,R9
+       BL   @PRVAL
+       DATA M11
+       MOV  @PHI,R9
+       BL   @PRVAL
+       DATA M12
+       MOV  @NGRPM,R9
+       BL   @PRVAL
+       DATA M1
+       MOV  @K,R9
+       BL   @PRVAL
+       DATA M2
+       MOV  @NBEF,R9
+       BL   @PRVAL
+       DATA M3
+       MOV  @ERFK,R9
+       BL   @PRVAL
+       DATA M4
+       MOV  @NAFT,R9
+       BL   @PRVAL
+       DATA M5
+       MOV  @FBEF,R9
+       BL   @PRVAL
+       DATA M6
+       MOV  @FAFT,R9
+       BL   @PRVAL
+       DATA M7
+       MOV  @NFF,R9
+       BL   @PRVAL
+       DATA M8
+       MOV  @FREE0,R9
+       BL   @PRVAL
+       DATA M9
+       MOV  @FREE1,R9
+       BL   @PRVAL
+       DATA M10
+       MOV  @TMOUT,R9
+       BL   @PRVAL
+       DATA M13
+*
+       MOV  @TMOUT,R0
+       JNE  T11IN
+       C    @NBEF,@H0002
+       JNE  T11NR
+       C    @ERFK,@HFFFF      FORK must have failed
+       JNE  T11NR
+       MOV  @NFF,R0
+       JNE  T11BD
+       C    @FAFT,@FBEF
+       JNE  T11BD
+       C    @NAFT,@NBEF
+       JNE  T11BD
+       C    @FREE0,@FREE1
+       JNE  T11BD
+       BL   @PRINT
+       DATA PASSM
+       B    @DONE
+T11BD  BL   @PRINT
+       DATA FAILM
+       MOV  @NFF,R0
+       JEQ  T11BD1
+       BL   @PRINT
+       DATA MREBT
+T11BD1 B    @DONE
+T11NR  BL   @PRINT
+       DATA NOTRM
+       B    @DONE
+T11IN  BL   @PRINT
+       DATA INCM
+       B    @DONE
+*
+APAGE  DATA 0
+MTYPE  DATA 0
+PHI    DATA 0
+ER05   DATA 0
+ER03   DATA 0
+ER1H   DATA 0
+ERSK   DATA >FFFF
+TMOUT  DATA 0
+K      DATA 0
+ERRS   DATA 0
+ER1K   DATA 0
+NGRPM  DATA 0
+NBEF   DATA >FFFF
+ERFK   DATA 0
+NAFT   DATA 0
+FBEF   DATA 0
+FAFT   DATA 0
+NFF    DATA 0
+FREE0  DATA 0
+FREE1  DATA 0
+HFFFF  DATA >FFFF
+H0002  DATA >0002
+*
+TITLE  BYTE >0D,>0A
+       TEXT 'L7 test 11: FORK out of nodes'
+       BYTE >0D,>0A,0
+EOP1   TEXT 'Op 1 failed, error '
+       BYTE 0
+M1     TEXT 'Groups held to use up nodes ........... '
+       BYTE 0
+M2     TEXT 'High page K used to spend nodes ....... '
+       BYTE 0
+M3     TEXT 'Free nodes before FORK (expect 0002) .. '
+       BYTE 0
+M4     TEXT 'FORK result (expect FFFF) ............. '
+       BYTE 0
+M5     TEXT 'Free nodes after FORK (expect 0002) ... '
+       BYTE 0
+M6     TEXT 'Free pages before FORK ................ '
+       BYTE 0
+M7     TEXT 'Free pages after FORK (expect same) ... '
+       BYTE 0
+M8     TEXT 'Page >FF in free list (expect 0000) ... '
+       BYTE 0
+M9     TEXT 'Free pages at start ................... '
+       BYTE 0
+M10    TEXT 'Free pages at end (expect same) ....... '
+       BYTE 0
+M11    TEXT 'Helper child page (not FFFF) .......... '
+       BYTE 0
+M12    TEXT 'High page P, holes copied by helper ... '
+       BYTE 0
+M13    TEXT 'Helper exit timed out (expect 0000) ... '
+       BYTE 0
+MS1    TEXT 'Starting the helper child ...'
+       BYTE >0D,>0A,0
+MS2    TEXT 'Using up the free nodes ...'
+       BYTE >0D,>0A,0
+MS3    TEXT 'Telling the helper child to exit ...'
+       BYTE >0D,>0A,0
+MREBT  TEXT 'Page >FF is now in the free list: reboot MDOS now.'
+       BYTE >0D,>0A,0
+       EVEN
+*
+       COPY "L7TEST\TCOMMON"
+       COPY "L7TEST\TKERNEL"
+*
+       END
